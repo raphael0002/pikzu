@@ -6,6 +6,7 @@ import { ChevronDown, ImagePlus, LifeBuoy, Loader2, MessageSquarePlus, Search, X
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import { Suspense, useMemo, useState, type FormEvent } from 'react';
+import posthog from 'posthog-js';
 import { Alert, Button, Card } from '@/components/ui';
 import { ApiError, api, errorMessage } from '@/lib/api';
 import { uploadImage } from '@/lib/upload';
@@ -293,7 +294,10 @@ function NewTicket({ onDone }: { onDone: (id: string) => void }) {
   const create = useMutation({
     mutationFn: (body: Record<string, unknown>) =>
       api<{ id: string }>('/support/tickets', { method: 'POST', json: body }),
-    onSuccess: (t) => onDone(t.id),
+    onSuccess: (t, { category }) => {
+      posthog.capture('support_ticket_created', { ticket_category: String(category) });
+      onDone(t.id);
+    },
   });
   const submit = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();

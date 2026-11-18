@@ -11,3 +11,4 @@ allowBuilds:
   msgpackr-extract: true
   '@scarf/scarf': false # install telemetry
   protobufjs: false # postinstall only prints a version notice
+  core-js: set this to true or false

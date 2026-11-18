@@ -3,6 +3,7 @@
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { Suspense, useState, type FormEvent } from 'react';
+import posthog from 'posthog-js';
 import { PasswordInput, VerifyEmailStep } from '@/components/auth-fields';
 import { Alert, Button, Field, Page } from '@/components/ui';
 import { authClient } from '@/lib/auth-client';
@@ -40,6 +41,7 @@ function SignInForm() {
       );
       return;
     }
+    posthog.capture('sign_in_completed', { method: 'email_password' });
     router.replace(safeNext);
     router.refresh();
   };

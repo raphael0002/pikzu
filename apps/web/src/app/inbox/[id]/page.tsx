@@ -4,6 +4,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import clsx from 'clsx';
 import Link from 'next/link';
 import { Fragment, use, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import posthog from 'posthog-js';
 import { Alert, Button, Page } from '@/components/ui';
 import { api, errorMessage } from '@/lib/api';
 import type { Me } from '@/lib/types';
@@ -120,6 +121,7 @@ export default function ThreadPage({ params }: { params: Promise<{ id: string }>
         json: { body, clientId: crypto.randomUUID() },
       }),
     onSuccess: (res) => {
+      posthog.capture('message_sent');
       setText('');
       setNotice(res.notice);
       void refresh();
@@ -128,7 +130,10 @@ export default function ThreadPage({ params }: { params: Promise<{ id: string }>
   const act = useMutation({
     mutationFn: ({ offerId, action }: { offerId: string; action: 'accept' | 'decline' }) =>
       api(`/offers/${offerId}/${action}`, { method: 'POST' }),
-    onSuccess: refresh,
+    onSuccess: (_data, { action }) => {
+      posthog.capture('offer_responded', { offer_action: action });
+      void refresh();
+    },
   });
 
   const submit = (e: FormEvent) => {

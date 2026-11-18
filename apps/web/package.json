@@ -11,6 +11,10 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "@opentelemetry/api-logs": "^0.223.0",
+    "@opentelemetry/exporter-logs-otlp-http": "^0.301.2",
+    "@opentelemetry/resources": "^3.1.1",
+    "@opentelemetry/sdk-logs": "^3.1.1",
     "@pikzu/contracts": "workspace:*",
     "@pikzu/design-tokens": "workspace:*",
     "@sentry/nextjs": "^11.12.0",
@@ -20,6 +24,7 @@
     "clsx": "^2.1.1",
     "lucide-react": "^1.73.0",
     "next": "^16.4.6",
+    "posthog-js": "^1.450.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
   },

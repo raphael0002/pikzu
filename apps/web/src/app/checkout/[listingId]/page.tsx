@@ -4,6 +4,7 @@ import { formatNpr } from '@pikzu/contracts';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { Suspense, use, useRef, useState, type FormEvent } from 'react';
+import posthog from 'posthog-js';
 import { PriceBreakdown, ProtectedChip } from '@/components/trust';
 import { Alert, Button, Card, Field, Page } from '@/components/ui';
 import { api, errorMessage } from '@/lib/api';
@@ -118,6 +119,7 @@ function Checkout({ listingId }: { listingId: string }) {
       return { order, instruction };
     },
     onSuccess: ({ order, instruction }) => {
+      posthog.capture('checkout_started', { payment_method: method, has_offer: Boolean(offerId) });
       if (instruction) continueToWallet(instruction);
       else router.push(`/orders/${order.id}`);
     },

@@ -7,6 +7,7 @@ import { Check } from 'lucide-react';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import { Suspense, use, useEffect, useState } from 'react';
+import posthog from 'posthog-js';
 import { PriceBreakdown } from '@/components/trust';
 import { Alert, Button, Card, Page } from '@/components/ui';
 import { api, errorMessage } from '@/lib/api';
@@ -95,12 +96,18 @@ function OrderDetail({ id }: { id: string }) {
 
   const confirm = useMutation({
     mutationFn: () => api(`/orders/${id}/confirm-receipt`, { method: 'POST' }),
-    onSuccess: refresh,
+    onSuccess: () => {
+      posthog.capture('order_delivery_confirmed');
+      void refresh();
+    },
   });
   const pay = useMutation({
     mutationFn: (gateway: string) =>
       api<CheckoutInstruction>('/payments/initiate', { method: 'POST', json: { orderId: id, gateway } }),
-    onSuccess: continueToWallet,
+    onSuccess: (instruction, gateway) => {
+      posthog.capture('order_payment_retried', { payment_gateway: gateway });
+      continueToWallet(instruction);
+    },
   });
 
   if (!order.data) {
