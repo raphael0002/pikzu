@@ -11,13 +11,15 @@ const API_ORIGIN = process.env.API_ORIGIN ?? 'http://localhost:4000';
 function contentSecurityPolicy(): string {
   const dev = process.env.NODE_ENV !== 'production';
   const media = [API_ORIGIN, process.env.NEXT_PUBLIC_MEDIA_ORIGIN].filter(Boolean).join(' ');
+  const posthogHost = process.env.NEXT_PUBLIC_POSTHOG_HOST;
+  const posthogAssetsHost = posthogHost?.replace('.i.posthog.com', '-assets.i.posthog.com');
   return [
     "default-src 'self'",
-    `script-src 'self' 'unsafe-inline'${dev ? " 'unsafe-eval'" : ''}`,
+    `script-src 'self' 'unsafe-inline'${posthogAssetsHost ? ` ${posthogAssetsHost}` : ''}${dev ? " 'unsafe-eval'" : ''}`,
     "style-src 'self' 'unsafe-inline'",
     `img-src 'self' data: blob: https://res.cloudinary.com https://*.r2.dev https://tiles.openfreemap.org ${media}`,
     `media-src 'self' blob: https://res.cloudinary.com https://*.r2.dev ${media}`,
-    `connect-src 'self' https://api.cloudinary.com https://tiles.openfreemap.org https://*.ingest.sentry.io https://*.ingest.us.sentry.io ${media}${dev ? ' ws:' : ''}`,
+    `connect-src 'self' https://api.cloudinary.com https://tiles.openfreemap.org https://*.ingest.sentry.io https://*.ingest.us.sentry.io ${media}${posthogHost ? ` ${posthogHost}` : ''}${dev ? ' ws:' : ''}`,
     "font-src 'self' data:",
     "worker-src 'self' blob:",
     "object-src 'none'",

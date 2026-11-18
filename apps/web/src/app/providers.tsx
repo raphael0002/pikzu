@@ -1,7 +1,9 @@
 'use client';
 
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
+import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
+import posthog from 'posthog-js';
+import { authClient } from '@/lib/auth-client';
 
 interface PlaybackPrefs {
   dataSaver: boolean;
@@ -13,6 +15,36 @@ interface PlaybackPrefs {
 }
 
 const PlaybackContext = createContext<PlaybackPrefs | null>(null);
+const posthogConfigured = Boolean(
+  process.env.NEXT_PUBLIC_POSTHOG_PROJECT_TOKEN && process.env.NEXT_PUBLIC_POSTHOG_HOST,
+);
+
+/** Keeps browser analytics attached to the Better Auth session across page refreshes. */
+function PostHogIdentity() {
+  const { data: session, isPending } = authClient.useSession();
+  const identifiedUserId = useRef<string | null>(null);
+  const user = session?.user;
+
+  useEffect(() => {
+    if (!posthogConfigured || isPending) return;
+
+    if (!user) {
+      if (identifiedUserId.current) {
+        posthog.reset();
+        identifiedUserId.current = null;
+      }
+      return;
+    }
+
+    if (identifiedUserId.current === user.id) return;
+    if (identifiedUserId.current) posthog.reset();
+
+    posthog.identify(user.id, { email: user.email, name: user.name });
+    identifiedUserId.current = user.id;
+  }, [isPending, user]);
+
+  return null;
+}
 
 export function usePlayback(): PlaybackPrefs {
   const value = useContext(PlaybackContext);
@@ -54,6 +86,7 @@ export function Providers({ children }: { children: ReactNode }) {
 
   return (
     <QueryClientProvider client={queryClient}>
+      <PostHogIdentity />
       <PlaybackContext.Provider value={prefs}>{children}</PlaybackContext.Provider>
     </QueryClientProvider>
   );

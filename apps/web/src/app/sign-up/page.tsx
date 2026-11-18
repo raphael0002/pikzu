@@ -3,6 +3,7 @@
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useState, type FormEvent } from 'react';
+import posthog from 'posthog-js';
 import { PasswordInput, VerifyEmailStep } from '@/components/auth-fields';
 import { Alert, Button, Field, Page } from '@/components/ui';
 import { authClient } from '@/lib/auth-client';
@@ -30,6 +31,7 @@ export default function SignUpPage() {
       setError(failure.message ?? 'Could not create the account.');
       return;
     }
+    posthog.capture('sign_up_completed', { method: 'email_password' });
     setSentTo(email);
   };
 

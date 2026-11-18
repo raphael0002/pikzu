@@ -5,6 +5,7 @@ import { Heart, MessageCircle } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useState } from 'react';
+import posthog from 'posthog-js';
 import { ApiError, api } from '@/lib/api';
 import type { ListingCard } from '@/lib/types';
 
@@ -25,6 +26,7 @@ export function ListingActions({ listing, compact = false }: { listing: ListingC
     setSaved(next);
     try {
       await api(`/listings/${listing.id}/save`, { method: next ? 'POST' : 'DELETE' });
+      if (next) posthog.capture('listing_saved', { source: compact ? 'listing_grid' : 'listing_detail' });
     } catch (error) {
       setSaved(!next);
       requireAuth(error);
@@ -38,6 +40,7 @@ export function ListingActions({ listing, compact = false }: { listing: ListingC
         method: 'POST',
         json: { listingId: listing.id },
       });
+      posthog.capture('seller_contact_started', { contact_type: listing.negotiable ? 'offer' : 'question' });
       router.push(`/inbox/${id}`);
     } catch (error) {
       requireAuth(error);
