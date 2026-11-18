@@ -1,0 +1,110 @@
+enum MessageKind {
+  text
+  offer
+  system
+}
+
+enum OfferStatus {
+  pending
+  accepted
+  declined
+  countered
+  expired
+  used
+}
+
+model Conversation {
+  id                    String    @id @default(uuid(7)) @db.Uuid
+  listingId             String    @map("listing_id") @db.Uuid
+  buyerUserId           String    @map("buyer_user_id")
+  sellerId              String    @map("seller_id") @db.Uuid
+  lastMessageAt         DateTime  @default(now()) @map("last_message_at") @db.Timestamptz
+  createdAt             DateTime  @default(now()) @map("created_at") @db.Timestamptz
+  /// Receipts: each side has read / received everything at or before these times (never move back).
+  buyerLastReadAt       DateTime? @map("buyer_last_read_at") @db.Timestamptz
+  sellerLastReadAt      DateTime? @map("seller_last_read_at") @db.Timestamptz
+  buyerLastDeliveredAt  DateTime? @map("buyer_last_delivered_at") @db.Timestamptz
+  sellerLastDeliveredAt DateTime? @map("seller_last_delivered_at") @db.Timestamptz
+  /// Per side: archived (out of the main inbox until a new message), muted (no notifications),
+  /// and cleared (delete for me: messages up to this time are hidden from that side).
+  buyerArchived         Boolean   @default(false) @map("buyer_archived")
+  sellerArchived        Boolean   @default(false) @map("seller_archived")
+  buyerMuted            Boolean   @default(false) @map("buyer_muted")
+  sellerMuted           Boolean   @default(false) @map("seller_muted")
+  buyerClearedAt        DateTime? @map("buyer_cleared_at") @db.Timestamptz
+  sellerClearedAt       DateTime? @map("seller_cleared_at") @db.Timestamptz
+  listing               Listing   @relation(fields: [listingId], references: [id])
+  buyer                 User      @relation("BuyerConversations", fields: [buyerUserId], references: [id])
+  seller                Seller    @relation(fields: [sellerId], references: [id])
+  messages              Message[]
+  offers                Offer[]
+
+  @@unique([listingId, buyerUserId])
+  @@index([buyerUserId, lastMessageAt(sort: Desc)])
+  @@index([sellerId, lastMessageAt(sort: Desc)])
+  @@map("conversations")
+}
+
+model Message {
+  id             String       @id @default(uuid(7)) @db.Uuid
+  conversationId String       @map("conversation_id") @db.Uuid
+  senderUserId   String       @map("sender_user_id")
+  kind           MessageKind  @default(text)
+  /// Contact details (phone numbers, wallet IDs) are masked before storage.
+  body           String
+  wasMasked      Boolean      @default(false) @map("was_masked")
+  /// Photo URLs (Cloudinary, the sender's chat folder): receipts, proof for complaints.
+  attachments    String[]     @default([])
+  offerId        String?      @map("offer_id") @db.Uuid
+  /// Sender-generated id: a retried send returns the stored message instead of a duplicate.
+  clientId       String?      @map("client_id") @db.Uuid
+  createdAt      DateTime     @default(now()) @map("created_at") @db.Timestamptz
+  conversation   Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+
+  @@unique([conversationId, senderUserId, clientId])
+  @@index([conversationId, createdAt])
+  @@map("messages")
+}
+
+/// Make-an-offer, optionally covering a bundle of listings from the same seller.
+model Offer {
+  id              String       @id @default(uuid(7)) @db.Uuid
+  conversationId  String       @map("conversation_id") @db.Uuid
+  listingIds      String[]     @map("listing_ids") @db.Uuid
+  amountPaisa     Int          @map("amount_paisa")
+  status          OfferStatus  @default(pending)
+  createdByUserId String       @map("created_by_user_id")
+  expiresAt       DateTime     @map("expires_at") @db.Timestamptz
+  createdAt       DateTime     @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt       DateTime     @updatedAt @map("updated_at") @db.Timestamptz
+  conversation    Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+
+  @@index([conversationId, createdAt])
+  @@map("offers")
+}
+
+model Notification {
+  id        String    @id @default(uuid(7)) @db.Uuid
+  userId    String    @map("user_id")
+  type      String
+  title     String
+  body      String
+  data      Json      @default("{}")
+  readAt    DateTime? @map("read_at") @db.Timestamptz
+  createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz
+
+  @@index([userId, createdAt(sort: Desc)])
+  @@map("notifications")
+}
+
+model PushToken {
+  id        String   @id @default(uuid(7)) @db.Uuid
+  userId    String   @map("user_id")
+  token     String   @unique
+  platform  String
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz
+
+  @@index([userId])
+  @@map("push_tokens")
+}

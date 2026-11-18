@@ -1,0 +1,45 @@
+// Double-entry ledger. Debits are positive, credits negative; every transaction sums
+// to zero (enforced by a deferred constraint trigger). Tables are append-only
+// (UPDATE/DELETE blocked by trigger). Account codes are custody-neutral so the
+// fund-holding model (licensed PSP vs. commission agent) is a config decision.
+
+model LedgerAccount {
+  id        String        @id @default(uuid(7)) @db.Uuid
+  code      String
+  /// '' for platform-level accounts, otherwise seller/consignor/courier id.
+  ownerId   String        @default("") @map("owner_id")
+  createdAt DateTime      @default(now()) @map("created_at") @db.Timestamptz
+  entries   LedgerEntry[]
+
+  @@unique([code, ownerId])
+  @@map("ledger_accounts")
+}
+
+model LedgerTransaction {
+  id             String        @id @default(uuid(7)) @db.Uuid
+  kind           String
+  orderId        String?       @map("order_id") @db.Uuid
+  idempotencyKey String        @unique @map("idempotency_key")
+  memo           String?
+  createdAt      DateTime      @default(now()) @map("created_at") @db.Timestamptz
+  entries        LedgerEntry[]
+
+  @@index([orderId])
+  @@map("ledger_transactions")
+}
+
+model LedgerEntry {
+  id            BigInt            @id @default(autoincrement())
+  transactionId String            @map("transaction_id") @db.Uuid
+  accountId     String            @map("account_id") @db.Uuid
+  amount        BigInt
+  orderId       String?           @map("order_id") @db.Uuid
+  createdAt     DateTime          @default(now()) @map("created_at") @db.Timestamptz
+  transaction   LedgerTransaction @relation(fields: [transactionId], references: [id])
+  account       LedgerAccount     @relation(fields: [accountId], references: [id])
+
+  @@index([accountId])
+  @@index([orderId])
+  @@index([transactionId])
+  @@map("ledger_entries")
+}

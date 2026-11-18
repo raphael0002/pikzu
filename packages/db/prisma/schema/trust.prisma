@@ -1,0 +1,127 @@
+enum DisputeReason {
+  not_as_described
+}
+
+enum DisputeStatus {
+  open
+  under_review
+  resolved_refund
+  resolved_release
+}
+
+enum ReportTarget {
+  listing
+  seller
+  user
+  message
+}
+
+enum ReportStatus {
+  open
+  actioned
+  dismissed
+}
+
+enum ModerationSource {
+  auto
+  report
+  imei
+}
+
+model Dispute {
+  id               String        @id @default(uuid(7)) @db.Uuid
+  orderId          String        @unique @map("order_id") @db.Uuid
+  openedByUserId   String        @map("opened_by_user_id")
+  reason           DisputeReason
+  description      String
+  /// Uncut unboxing video(s) recorded in-app — required evidence.
+  evidenceMediaIds String[]      @map("evidence_media_ids") @db.Uuid
+  status           DisputeStatus @default(open)
+  /// Decision due within the 15-day grievance window.
+  deadlineAt       DateTime      @map("deadline_at") @db.Timestamptz
+  sellerResponse   String?       @map("seller_response")
+  decisionNote     String?       @map("decision_note")
+  decidedByUserId  String?       @map("decided_by_user_id")
+  decidedAt        DateTime?     @map("decided_at") @db.Timestamptz
+  createdAt        DateTime      @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt        DateTime      @updatedAt @map("updated_at") @db.Timestamptz
+  order            Order         @relation(fields: [orderId], references: [id])
+
+  @@index([status, deadlineAt])
+  @@map("disputes")
+}
+
+model Report {
+  id              String       @id @default(uuid(7)) @db.Uuid
+  reporterUserId  String       @map("reporter_user_id")
+  targetType      ReportTarget @map("target_type")
+  targetId        String       @map("target_id")
+  reason          String
+  details         String?
+  status          ReportStatus @default(open)
+  handledByUserId String?      @map("handled_by_user_id")
+  handledAt       DateTime?    @map("handled_at") @db.Timestamptz
+  createdAt       DateTime     @default(now()) @map("created_at") @db.Timestamptz
+
+  @@unique([reporterUserId, targetType, targetId])
+  @@index([status, createdAt])
+  @@map("reports")
+}
+
+model Block {
+  blockerUserId String   @map("blocker_user_id")
+  blockedUserId String   @map("blocked_user_id")
+  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz
+
+  @@id([blockerUserId, blockedUserId])
+  @@map("blocks")
+}
+
+model KycSubmission {
+  id               String    @id @default(uuid(7)) @db.Uuid
+  userId           String    @map("user_id")
+  legalNameEnc     String    @map("legal_name_enc")
+  idType           String    @map("id_type")
+  idNumberEnc      String    @map("id_number_enc")
+  /// Keys in the private bucket (never public URLs).
+  documentKeys     String[]  @map("document_keys")
+  status           KycStatus @default(pending)
+  reviewedByUserId String?   @map("reviewed_by_user_id")
+  reviewedAt       DateTime? @map("reviewed_at") @db.Timestamptz
+  note             String?
+  createdAt        DateTime  @default(now()) @map("created_at") @db.Timestamptz
+
+  @@index([status, createdAt])
+  @@index([userId])
+  @@map("kyc_submissions")
+}
+
+model ModerationCase {
+  id             String           @id @default(uuid(7)) @db.Uuid
+  listingId      String           @map("listing_id") @db.Uuid
+  source         ModerationSource
+  status         ModerationStatus @default(pending)
+  labels         Json             @default("[]")
+  reviewerUserId String?          @map("reviewer_user_id")
+  reviewedAt     DateTime?        @map("reviewed_at") @db.Timestamptz
+  note           String?
+  createdAt      DateTime         @default(now()) @map("created_at") @db.Timestamptz
+  listing        Listing          @relation(fields: [listingId], references: [id])
+
+  @@index([status, createdAt])
+  @@map("moderation_cases")
+}
+
+/// Buyer-side reputation: drives COD eligibility and repeat-claim limits.
+model BuyerProfile {
+  userId          String   @id @map("user_id")
+  codEligible     Boolean  @default(true) @map("cod_eligible")
+  completedOrders Int      @default(0) @map("completed_orders")
+  claimsCount     Int      @default(0) @map("claims_count")
+  codRefusals     Int      @default(0) @map("cod_refusals")
+  trustScore      Int      @default(50) @map("trust_score")
+  updatedAt       DateTime @updatedAt @map("updated_at") @db.Timestamptz
+  user            User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("buyer_profiles")
+}

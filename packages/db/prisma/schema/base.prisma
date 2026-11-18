@@ -1,0 +1,19 @@
+// Pikzu data model. Conventions:
+//  - money: integer paisa. Int for per-item/per-order amounts (validated <= Rs 1 crore),
+//    BigInt for aggregates (ledger entries, payouts, remittances).
+//  - columns ending in `Enc` hold AES-256-GCM ciphertext (see apps/api platform/crypto).
+//  - all timestamps are timestamptz, stored in UTC.
+//  - PostGIS / tsvector columns are `Unsupported` and accessed through $queryRaw.
+
+generator client {
+  provider            = "prisma-client"
+  output              = "../../src/generated/prisma"
+  moduleFormat        = "esm"
+  importFileExtension = "js"
+  previewFeatures     = ["postgresqlExtensions"]
+}
+
+datasource db {
+  provider   = "postgresql"
+  extensions = [postgis, pgcrypto, pg_trgm, vector]
+}

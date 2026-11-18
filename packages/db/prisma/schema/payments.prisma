@@ -1,0 +1,128 @@
+enum Gateway {
+  esewa
+  khalti
+  connectips
+}
+
+enum PaymentPurpose {
+  order
+  boost
+  pro_subscription
+}
+
+enum PaymentStatus {
+  initiated
+  pending
+  completed
+  failed
+  expired
+  ambiguous
+}
+
+enum RefundStatus {
+  pending
+  processing
+  completed
+  failed
+}
+
+enum PayoutStatus {
+  pending
+  processing
+  paid
+  failed
+}
+
+/// One row per checkout attempt. `id` is sent to the gateway as transaction_uuid /
+/// purchase_order_id so callbacks and reconciliation map back exactly.
+model PaymentAttempt {
+  id             String         @id @default(uuid(7)) @db.Uuid
+  purpose        PaymentPurpose
+  referenceId    String         @map("reference_id") @db.Uuid
+  gateway        Gateway
+  amountPaisa    Int            @map("amount_paisa")
+  status         PaymentStatus  @default(initiated)
+  gatewayRef     String?        @map("gateway_ref")
+  request        Json?
+  rawResponse    Json?          @map("raw_response")
+  signatureValid Boolean?       @map("signature_valid")
+  statusCheck    Json?          @map("status_check")
+  checkCount     Int            @default(0) @map("check_count")
+  lastCheckedAt  DateTime?      @map("last_checked_at") @db.Timestamptz
+  expiresAt      DateTime       @map("expires_at") @db.Timestamptz
+  completedAt    DateTime?      @map("completed_at") @db.Timestamptz
+  createdAt      DateTime       @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt      DateTime       @updatedAt @map("updated_at") @db.Timestamptz
+  refunds        Refund[]
+
+  @@unique([gateway, gatewayRef])
+  @@index([status, createdAt])
+  @@index([referenceId])
+  @@map("payment_attempts")
+}
+
+model Refund {
+  id               String          @id @default(uuid(7)) @db.Uuid
+  orderId          String          @map("order_id") @db.Uuid
+  paymentAttemptId String?         @map("payment_attempt_id") @db.Uuid
+  amountPaisa      Int             @map("amount_paisa")
+  status           RefundStatus    @default(pending)
+  reason           String
+  /// Failed online payments must be refunded within 7 days (ICT standards).
+  dueBy            DateTime        @map("due_by") @db.Timestamptz
+  gatewayRef       String?         @map("gateway_ref")
+  failureReason    String?         @map("failure_reason")
+  createdAt        DateTime        @default(now()) @map("created_at") @db.Timestamptz
+  completedAt      DateTime?       @map("completed_at") @db.Timestamptz
+  order            Order           @relation(fields: [orderId], references: [id])
+  paymentAttempt   PaymentAttempt? @relation(fields: [paymentAttemptId], references: [id])
+
+  @@index([status, dueBy])
+  @@map("refunds")
+}
+
+model Payout {
+  id              String       @id @default(uuid(7)) @db.Uuid
+  /// Ledger payable account being settled (seller_payable or consignor_payable).
+  ledgerAccountId String       @map("ledger_account_id") @db.Uuid
+  payeeType       String       @map("payee_type")
+  payeeId         String       @map("payee_id") @db.Uuid
+  amountPaisa     BigInt       @map("amount_paisa")
+  method          PayoutMethod
+  destinationEnc  String       @map("destination_enc")
+  status          PayoutStatus @default(pending)
+  batchDate       DateTime     @map("batch_date") @db.Date
+  gatewayRef      String?      @map("gateway_ref")
+  failureReason   String?      @map("failure_reason")
+  createdAt       DateTime     @default(now()) @map("created_at") @db.Timestamptz
+  paidAt          DateTime?    @map("paid_at") @db.Timestamptz
+
+  @@unique([payeeType, payeeId, batchDate])
+  @@index([status, batchDate])
+  @@map("payouts")
+}
+
+model CodRemittance {
+  id              String              @id @default(uuid(7)) @db.Uuid
+  courier         CourierCode
+  reference       String
+  remittedPaisa   BigInt              @map("remitted_paisa")
+  deductionsPaisa BigInt              @map("deductions_paisa")
+  receivedAt      DateTime            @map("received_at") @db.Timestamptz
+  createdAt       DateTime            @default(now()) @map("created_at") @db.Timestamptz
+  items           CodRemittanceItem[]
+
+  @@unique([courier, reference])
+  @@map("cod_remittances")
+}
+
+model CodRemittanceItem {
+  id             String        @id @default(uuid(7)) @db.Uuid
+  remittanceId   String        @map("remittance_id") @db.Uuid
+  orderId        String        @unique @map("order_id") @db.Uuid
+  collectedPaisa Int           @map("collected_paisa")
+  deductionPaisa Int           @map("deduction_paisa")
+  remittance     CodRemittance @relation(fields: [remittanceId], references: [id])
+
+  @@map("cod_remittance_items")
+}

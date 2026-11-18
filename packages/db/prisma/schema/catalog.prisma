@@ -1,0 +1,320 @@
+enum SellerType {
+  individual
+  shop
+}
+
+enum KycStatus {
+  none
+  pending
+  verified
+  rejected
+}
+
+enum PayoutMethod {
+  esewa
+  khalti
+  bank
+}
+
+enum ListingStatus {
+  draft
+  pending_review
+  active
+  reserved
+  sold
+  removed
+}
+
+enum ModerationStatus {
+  pending
+  approved
+  flagged
+  rejected
+}
+
+enum ImeiCheckStatus {
+  not_required
+  pending
+  clear
+  blocked
+}
+
+enum MediaKind {
+  listing_clip
+  dispute_clip
+}
+
+enum MediaStatus {
+  awaiting_upload
+  uploaded
+  processing
+  ready
+  rejected
+}
+
+/// Versioned category definition. Listings validate against the version they were created with.
+model CategorySchema {
+  id               String   @id @default(uuid(7)) @db.Uuid
+  slug             String
+  version          Int
+  nameEn           String   @map("name_en")
+  nameNe           String   @map("name_ne")
+  jsonSchema       Json     @map("json_schema")
+  uiSchema         Json     @map("ui_schema")
+  videoPrompts     Json     @map("video_prompts")
+  minVideoSec      Int      @map("min_video_sec")
+  maxVideoSec      Int      @map("max_video_sec")
+  requiresImei     Boolean  @default(false) @map("requires_imei")
+  codAllowed       Boolean  @map("cod_allowed")
+  claimWindowHours Int      @map("claim_window_hours")
+  isActive         Boolean  @default(true) @map("is_active")
+  createdAt        DateTime @default(now()) @map("created_at") @db.Timestamptz
+
+  @@unique([slug, version])
+  @@map("category_schemas")
+}
+
+model Seller {
+  id               String                                @id @default(uuid(7)) @db.Uuid
+  userId           String                                @unique @map("user_id")
+  type             SellerType                            @default(individual)
+  handle           String                                @unique
+  displayName      String                                @map("display_name")
+  bio              String?
+  /// Shop logo / photo (Cloudinary URL inside pikzu/shop/<userId>/).
+  avatarUrl        String?                               @map("avatar_url")
+  ecomListingNo    String?                               @map("ecom_listing_no")
+  panVat           String?                               @map("pan_vat")
+  kycStatus        KycStatus                             @default(none) @map("kyc_status")
+  kycLevel         Int                                   @default(0) @map("kyc_level")
+  payoutMethod     PayoutMethod?                         @map("payout_method")
+  /// When the payout destination last changed: payouts wait 24 h after a change (stolen-session guard).
+  payoutMethodChangedAt DateTime?                        @map("payout_method_changed_at") @db.Timestamptz
+  payoutDetailsEnc String?                               @map("payout_details_enc")
+  isPro            Boolean                               @default(false) @map("is_pro")
+  /// Seller takes cash on delivery (Check-then-pay); buyers only see COD when this is on.
+  acceptsCod       Boolean                               @default(true) @map("accepts_cod")
+  proUntil         DateTime?                             @map("pro_until") @db.Timestamptz
+  trustScore       Int                                   @default(50) @map("trust_score")
+  completedOrders  Int                                   @default(0) @map("completed_orders")
+  disputedOrders   Int                                   @default(0) @map("disputed_orders")
+  payoutHoldDays   Int                                   @default(7) @map("payout_hold_days")
+  listingLimit     Int                                   @default(10) @map("listing_limit")
+  city             String?
+  location         Unsupported("geometry(Point, 4326)")?
+  suspendedAt      DateTime?                             @map("suspended_at") @db.Timestamptz
+  createdAt        DateTime                              @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt        DateTime                              @updatedAt @map("updated_at") @db.Timestamptz
+
+  user          User           @relation(fields: [userId], references: [id])
+  listings      Listing[]
+  orders        Order[]
+  consignors    Consignor[]
+  conversations Conversation[]
+  followers     Follow[]
+
+  @@map("sellers")
+}
+
+/// A person whose items a thrift shop sells on their behalf ("Sell for me").
+model Consignor {
+  id               String    @id @default(uuid(7)) @db.Uuid
+  sellerId         String    @map("seller_id") @db.Uuid
+  nameEnc          String    @map("name_enc")
+  phoneEnc         String?   @map("phone_enc")
+  payoutDetailsEnc String?   @map("payout_details_enc")
+  defaultShareBps  Int       @default(6000) @map("default_share_bps")
+  createdAt        DateTime  @default(now()) @map("created_at") @db.Timestamptz
+  seller           Seller    @relation(fields: [sellerId], references: [id])
+  listings         Listing[]
+
+  @@index([sellerId])
+  @@map("consignors")
+}
+
+model MediaAsset {
+  id               String      @id @default(uuid(7)) @db.Uuid
+  ownerUserId      String      @map("owner_user_id")
+  kind             MediaKind
+  status           MediaStatus @default(awaiting_upload)
+  /// Random 4-digit code shown in the recorder; the seller shows/says it in the clip.
+  proofCode        String      @map("proof_code")
+  originalKey      String      @unique @map("original_key")
+  /// Open S3 multipart upload (resumable upload in parts); cleared once completed.
+  multipartUploadId String?    @map("multipart_upload_id")
+  rendition1080Key String?     @map("rendition_1080_key")
+  rendition720Key  String?     @map("rendition_720_key")
+  rendition480Key  String?     @map("rendition_480_key")
+  rendition240Key  String?     @map("rendition_240_key")
+  /// Quality track: HEVC 720p, added once a clip is popular (phones with an HEVC decoder prefer it).
+  renditionHevcKey String?     @map("rendition_hevc_key")
+  /// HLS master playlist (CMAF, 2 s segments, adaptive across the renditions) for longer clips.
+  hlsKey           String?     @map("hls_key")
+  posterKey        String?     @map("poster_key")
+  blurhash         String?
+  durationMs       Int?        @map("duration_ms")
+  width            Int?
+  height           Int?
+  codec            String?
+  sizeBytes        Int?        @map("size_bytes")
+  sha256           String?
+  rejectReason     String?     @map("reject_reason")
+  createdAt        DateTime    @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt        DateTime    @updatedAt @map("updated_at") @db.Timestamptz
+  listing          Listing?
+
+  @@index([sha256])
+  @@index([ownerUserId, createdAt])
+  @@map("media_assets")
+}
+
+model Listing {
+  id                String                                @id @default(uuid(7)) @db.Uuid
+  sellerId          String                                @map("seller_id") @db.Uuid
+  categorySlug      String                                @map("category_slug")
+  schemaVersion     Int                                   @map("schema_version")
+  title             String
+  description       String                                @default("")
+  slug              String
+  pricePaisa        Int                                   @map("price_paisa")
+  /// Embeddings (unit length): text (title, tags, transcript, on-screen text) with a 384-d
+  /// sentence model for search by meaning; the cover photo with CLIP (512-d) for photo search.
+  textEmbedding     Unsupported("vector(384)")?            @map("text_embedding")
+  imageEmbedding    Unsupported("vector(512)")?            @map("image_embedding")
+  /// Words spoken in the clip (speech to text) and read from it (OCR), indexed for search.
+  transcript        String?
+  screenText        String?                               @map("screen_text")
+  /// Deal: lower price while the sale runs (until saleEndsAt, or open-ended).
+  salePricePaisa    Int?                                  @map("sale_price_paisa")
+  /// The seller accepts offers ("Make offer" shows only then).
+  negotiable        Boolean                               @default(false)
+  saleEndsAt        DateTime?                             @map("sale_ends_at") @db.Timestamptz
+  specs             Json
+  mediaAssetId      String?                               @unique @map("media_asset_id") @db.Uuid
+  proofCode         String                                @map("proof_code")
+  /// Product photos (Cloudinary URLs inside pikzu/listing/<userId>/); the first is the cover.
+  images            String[]                              @default([])
+  status            ListingStatus                         @default(draft)
+  moderationStatus  ModerationStatus                      @default(pending) @map("moderation_status")
+  moderationReason  String?                               @map("moderation_reason")
+  city              String?
+  location          Unsupported("geometry(Point, 4326)")?
+  imeiEnc           String?                               @map("imei_enc")
+  imeiCheckStatus   ImeiCheckStatus                       @default(not_required) @map("imei_check_status")
+  consignorId       String?                               @map("consignor_id") @db.Uuid
+  consignorShareBps Int?                                  @map("consignor_share_bps")
+  viewCount         Int                                   @default(0) @map("view_count")
+  completionCount   Int                                   @default(0) @map("completion_count")
+  /// Distinct people (signed-in users, or devices/IPs) who played it: reach.
+  uniqueViewers     Int                                   @default(0) @map("unique_viewers")
+  saveCount         Int                                   @default(0) @map("save_count")
+  boostedUntil      DateTime?                             @map("boosted_until") @db.Timestamptz
+  publishedAt       DateTime?                             @map("published_at") @db.Timestamptz
+  searchVector      Unsupported("tsvector")?              @map("search_vector")
+  createdAt         DateTime                              @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt         DateTime                              @updatedAt @map("updated_at") @db.Timestamptz
+
+  seller          Seller           @relation(fields: [sellerId], references: [id])
+  mediaAsset      MediaAsset?      @relation(fields: [mediaAssetId], references: [id])
+  consignor       Consignor?       @relation(fields: [consignorId], references: [id])
+  saves           ListingSave[]
+  orderItems      OrderItem[]
+  conversations   Conversation[]
+  moderationCases ModerationCase[]
+  boosts          Boost[]
+
+  hashtags ListingHashtag[]
+
+  /// Seller deleted it: kept in their archive for 30 days (restorable), then purged.
+  archivedAt          DateTime?      @map("archived_at") @db.Timestamptz
+  /// Status to return to on restore (active / pending_review).
+  statusBeforeArchive ListingStatus? @map("status_before_archive")
+
+  @@unique([sellerId, slug])
+  @@index([status, moderationStatus, publishedAt(sort: Desc)])
+  @@index([categorySlug, status])
+  @@index([specs(ops: JsonbPathOps)], type: Gin)
+  @@index([location], type: Gist)
+  @@index([searchVector], type: Gin)
+  /// Trigram search on titles (pg_trgm): typo-tolerant retrieval fused with Meilisearch.
+  @@index([title(ops: raw("gin_trgm_ops"))], map: "listings_title_trgm_idx", type: Gin)
+  @@map("listings")
+}
+
+model ListingSave {
+  userId    String   @map("user_id")
+  listingId String   @map("listing_id") @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz
+  listing   Listing  @relation(fields: [listingId], references: [id], onDelete: Cascade)
+
+  @@id([userId, listingId])
+  @@map("listing_saves")
+}
+
+model Follow {
+  followerUserId String   @map("follower_user_id")
+  sellerId       String   @map("seller_id") @db.Uuid
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz
+  seller         Seller   @relation(fields: [sellerId], references: [id], onDelete: Cascade)
+
+  @@id([followerUserId, sellerId])
+  @@index([sellerId])
+  @@map("follows")
+}
+
+/// Hashtags on a listing (extracted from title + description). Trending = recent uses.
+model ListingHashtag {
+  listingId String   @map("listing_id") @db.Uuid
+  tag       String
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz
+  listing   Listing  @relation(fields: [listingId], references: [id], onDelete: Cascade)
+
+  @@id([listingId, tag])
+  @@index([tag, createdAt(sort: Desc)])
+  @@map("listing_hashtags")
+}
+
+/// Impression and engagement log for ranking training, evaluation and A/B tests (append-only).
+model FeedEvent {
+  id        BigInt   @id @default(autoincrement())
+  /// Signed-in viewer; null for signed-out (then viewerKey identifies the device / IP).
+  userId    String?  @map("user_id")
+  viewerKey String   @map("viewer_key")
+  listingId String   @map("listing_id") @db.Uuid
+  /// impression | view | complete | skip
+  event     String
+  surface   String   @default("feed")
+  /// Position on the served page (impressions only).
+  position  Int?
+  /// A/B experiment arm the viewer was in, e.g. "ranker:b".
+  variant   String?
+  watchedMs Int?     @map("watched_ms")
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz
+
+  @@index([createdAt])
+  @@index([listingId, event])
+  @@map("feed_events")
+}
+
+/// A/B experiment: weighted arms ([{ name, weight }]); viewers are assigned by a stable hash.
+model Experiment {
+  id          String   @id @default(uuid(7)) @db.Uuid
+  key         String   @unique
+  description String   @default("")
+  arms        Json
+  active      Boolean  @default(true)
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz
+
+  @@map("experiments")
+}
+
+/// One row per (listing, viewer): exact reach behind listings.unique_viewers.
+model ListingViewer {
+  listingId String   @map("listing_id") @db.Uuid
+  viewerKey String   @map("viewer_key")
+  firstAt   DateTime @default(now()) @map("first_at") @db.Timestamptz
+
+  @@id([listingId, viewerKey])
+  @@map("listing_viewers")
+}
+

@@ -1,0 +1,156 @@
+enum GrievanceStatus {
+  open
+  responded
+  closed
+}
+
+enum BoostStatus {
+  pending_payment
+  /// Paid; waiting for an admin to approve it.
+  pending_review
+  rejected
+  active
+  expired
+  cancelled
+}
+
+/// E-invoice issued for every order, including COD. Immutable once issued.
+model Invoice {
+  id                 String            @id @default(uuid(7)) @db.Uuid
+  number             String            @unique
+  orderId            String            @unique @map("order_id") @db.Uuid
+  issuedAt           DateTime          @default(now()) @map("issued_at") @db.Timestamptz
+  sellerSnapshot     Json              @map("seller_snapshot")
+  buyerSnapshotEnc   String            @map("buyer_snapshot_enc")
+  lines              Json
+  itemPaisa          Int               @map("item_paisa")
+  protectionFeePaisa Int               @map("protection_fee_paisa")
+  deliveryFeePaisa   Int               @map("delivery_fee_paisa")
+  totalPaisa         Int               @map("total_paisa")
+  paymentMethod      PaymentMethodType @map("payment_method")
+  order              Order             @relation(fields: [orderId], references: [id])
+
+  @@map("invoices")
+}
+
+/// Grievance desk: every complaint gets a recorded response within 15 days.
+model Grievance {
+  id                String          @id @default(uuid(7)) @db.Uuid
+  userId            String          @map("user_id")
+  orderId           String?         @map("order_id") @db.Uuid
+  category          String
+  description       String
+  status            GrievanceStatus @default(open)
+  dueAt             DateTime        @map("due_at") @db.Timestamptz
+  response          String?
+  respondedByUserId String?         @map("responded_by_user_id")
+  respondedAt       DateTime?       @map("responded_at") @db.Timestamptz
+  createdAt         DateTime        @default(now()) @map("created_at") @db.Timestamptz
+
+  @@index([status, dueAt])
+  @@index([userId])
+  @@map("grievances")
+}
+
+/// Paid "Drop Boost" — temporary feed ranking lift for one listing.
+model Boost {
+  id          String      @id @default(uuid(7)) @db.Uuid
+  listingId   String      @map("listing_id") @db.Uuid
+  sellerId    String      @map("seller_id") @db.Uuid
+  tier        String
+  amountPaisa Int         @map("amount_paisa")
+  hours       Int
+  status      BoostStatus @default(pending_payment)
+  startsAt    DateTime?   @map("starts_at") @db.Timestamptz
+  endsAt      DateTime?   @map("ends_at") @db.Timestamptz
+  createdAt   DateTime    @default(now()) @map("created_at") @db.Timestamptz
+  /// Times served as a Sponsored feed item.
+  impressions Int         @default(0)
+  reviewNote  String?     @map("review_note")
+  listing     Listing     @relation(fields: [listingId], references: [id])
+
+  @@index([status, endsAt])
+  @@map("boosts")
+}
+
+/// Sponsor / promo banners an admin places in the app (Explore carousel).
+model Banner {
+  id          String    @id @default(uuid(7)) @db.Uuid
+  title       String
+  imageUrl    String    @map("image_url")
+  /// Where a tap goes: "#tag", "category:<slug>", "@handle", or an https URL.
+  linkUrl     String    @map("link_url")
+  placement   String    @default("explore")
+  /// Shown as "Sponsored · <sponsor>"; null for Pikzu's own promos.
+  sponsor     String?
+  active      Boolean   @default(true)
+  startsAt    DateTime? @map("starts_at") @db.Timestamptz
+  endsAt      DateTime? @map("ends_at") @db.Timestamptz
+  sort        Int       @default(0)
+  impressions Int       @default(0)
+  clicks      Int       @default(0)
+  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz
+
+  @@index([placement, active, sort])
+  @@map("banners")
+}
+
+enum TicketStatus {
+  open
+  waiting_on_user
+  resolved
+  closed
+}
+
+enum TicketPriority {
+  normal
+  high
+  urgent
+}
+
+/// Help desk ticket: one problem, a thread of messages, owned by a member of staff.
+model SupportTicket {
+  id              String         @id @default(uuid(7)) @db.Uuid
+  /// Short human number shown to users and staff ("#1042").
+  number          Int            @unique @default(autoincrement())
+  userId          String         @map("user_id")
+  subject         String
+  /// order, payment, delivery, account, listing, safety, complaint, other
+  category        String
+  orderId         String?        @map("order_id") @db.Uuid
+  status          TicketStatus   @default(open)
+  priority        TicketPriority @default(normal)
+  assigneeUserId  String?        @map("assignee_user_id")
+  /// First staff reply is due by then (complaints: the legal 15 days; others 24-48 h).
+  dueAt           DateTime       @map("due_at") @db.Timestamptz
+  firstResponseAt DateTime?      @map("first_response_at") @db.Timestamptz
+  lastMessageAt   DateTime       @default(now()) @map("last_message_at") @db.Timestamptz
+  /// Who wrote last: "user" or "staff" (staff queues sort by tickets waiting on staff).
+  lastFrom        String         @default("user") @map("last_from")
+  createdAt       DateTime       @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt       DateTime       @updatedAt @map("updated_at") @db.Timestamptz
+  messages        TicketMessage[]
+
+  @@index([userId, lastMessageAt])
+  @@index([status, dueAt])
+  @@index([assigneeUserId, status])
+  @@map("support_tickets")
+}
+
+model TicketMessage {
+  id           String        @id @default(uuid(7)) @db.Uuid
+  ticketId     String        @map("ticket_id") @db.Uuid
+  authorUserId String        @map("author_user_id")
+  fromStaff    Boolean       @default(false) @map("from_staff")
+  /// Staff-only note; never shown to the customer.
+  internal     Boolean       @default(false)
+  body         String
+  /// Image URLs (Cloudinary, the author's own 'support' folder).
+  attachments  String[]      @default([])
+  createdAt    DateTime      @default(now()) @map("created_at") @db.Timestamptz
+  ticket       SupportTicket @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+
+  @@index([ticketId, createdAt])
+  @@map("ticket_messages")
+}
+

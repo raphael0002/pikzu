@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="pikzu_ink">#15131D</color>
+    <color name="pikzu_lilac">#7C6CFF</color>
+    <color name="pikzu_glow">#9B8CFF</color>
+    <color name="pikzu_mist">#EFEAFF</color>
+    <color name="pikzu_night">#0C0B10</color>
+</resources>

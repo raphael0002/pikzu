@@ -1,0 +1,13 @@
+packages:
+  - apps/*
+  - packages/*
+allowBuilds:
+  '@prisma/engines': true
+  prisma: true
+  '@swc/core': true
+  esbuild: true
+  sharp: true
+  unrs-resolver: true
+  msgpackr-extract: true
+  '@scarf/scarf': false # install telemetry
+  protobufjs: false # postinstall only prints a version notice

@@ -1,0 +1,55 @@
+@import 'tailwindcss';
+@import '@pikzu/design-tokens/tokens.css';
+
+/* Design tokens → Tailwind utilities (bg-surface, text-muted, rounded-card, …). */
+@theme inline {
+  --color-bg: var(--pz-color-bg);
+  --color-surface: var(--pz-color-surface);
+  --color-surface-2: var(--pz-color-surface-2);
+  --color-border: var(--pz-color-border);
+  --color-text: var(--pz-color-text);
+  --color-muted: var(--pz-color-text-muted);
+  --color-accent: var(--pz-color-accent);
+  --color-accent-ink: var(--pz-color-accent-ink);
+  --color-protected: var(--pz-color-protected);
+  --color-progress: var(--pz-color-progress);
+  --color-danger: var(--pz-color-danger);
+  --color-scrim: var(--pz-color-scrim);
+  --radius-card: var(--pz-radius-card);
+  --font-sans: var(--font-inter), var(--font-devanagari), system-ui, sans-serif;
+}
+
+html {
+  color-scheme: dark;
+  background: var(--pz-color-bg);
+  color: var(--pz-color-text);
+  font-size: var(--pz-text-body-min);
+  -webkit-tap-highlight-color: transparent;
+}
+
+body {
+  min-height: 100dvh;
+}
+
+/* Every interactive control meets the 44 px minimum touch target. */
+.tap {
+  min-height: var(--pz-touch-target);
+  min-width: var(--pz-touch-target);
+}
+
+.scrollbar-none {
+  scrollbar-width: none;
+}
+.scrollbar-none::-webkit-scrollbar {
+  display: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

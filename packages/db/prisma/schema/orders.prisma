@@ -1,0 +1,180 @@
+enum OrderState {
+  CREATED
+  PAYMENT_PENDING
+  PAID_HELD
+  READY_FOR_PICKUP
+  IN_TRANSIT
+  DELIVERED
+  RELEASED
+  DISPUTED
+  REFUNDED
+  CANCELLED
+}
+
+enum PaymentMethodType {
+  esewa
+  khalti
+  connectips
+  cod
+}
+
+enum CourierCode {
+  ncm
+  pathao
+}
+
+enum ActorType {
+  buyer
+  seller
+  admin
+  system
+  courier
+  gateway
+}
+
+/// Nepali address: province > district > municipality > ward > tole + required landmark.
+/// Routing fields are plaintext (courier zone mapping); personal fields are encrypted.
+model Address {
+  id               String   @id @default(uuid(7)) @db.Uuid
+  userId           String   @map("user_id")
+  label            String   @default("Home")
+  recipientNameEnc String   @map("recipient_name_enc")
+  phoneEnc         String   @map("phone_enc")
+  province         Int
+  district         String
+  municipality     String
+  ward             Int
+  toleEnc          String   @map("tole_enc")
+  landmarkEnc      String   @map("landmark_enc")
+  isDefault        Boolean  @default(false) @map("is_default")
+  createdAt        DateTime @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt        DateTime @updatedAt @map("updated_at") @db.Timestamptz
+  user             User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("addresses")
+}
+
+model Order {
+  id                   String            @id @default(uuid(7)) @db.Uuid
+  number               String            @unique
+  buyerUserId          String            @map("buyer_user_id")
+  sellerId             String            @map("seller_id") @db.Uuid
+  state                OrderState        @default(CREATED)
+  stateVersion         Int               @default(0) @map("state_version")
+  paymentMethod        PaymentMethodType @map("payment_method")
+  idempotencyKey       String            @map("idempotency_key")
+  itemPaisa            Int               @map("item_paisa")
+  protectionFeePaisa   Int               @map("protection_fee_paisa")
+  deliveryFeePaisa     Int               @map("delivery_fee_paisa")
+  totalPaisa           Int               @map("total_paisa")
+  /// Platform-funded promo (e.g. NEW100): the buyer pays this much less, the seller is paid in full.
+  platformDiscountPaisa Int              @default(0) @map("platform_discount_paisa")
+  promoCodeId          String?           @map("promo_code_id") @db.Uuid
+  feeBreakdown         Json              @map("fee_breakdown")
+  /// Encrypted snapshot of the delivery address at order time.
+  shippingAddressEnc   String            @map("shipping_address_enc")
+  shippingDistrict     String            @map("shipping_district")
+  shippingMunicipality String            @map("shipping_municipality")
+  courier              CourierCode?
+  claimWindowHours     Int               @map("claim_window_hours")
+  offerId              String?           @map("offer_id") @db.Uuid
+  paymentExpiresAt     DateTime?         @map("payment_expires_at") @db.Timestamptz
+  deliveredAt          DateTime?         @map("delivered_at") @db.Timestamptz
+  /// Source of truth for auto-release. Redis jobs only nudge; the sweeper re-checks this.
+  releaseAt            DateTime?         @map("release_at") @db.Timestamptz
+  closedAt             DateTime?         @map("closed_at") @db.Timestamptz
+  cancelReason         String?           @map("cancel_reason")
+  createdAt            DateTime          @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt            DateTime          @updatedAt @map("updated_at") @db.Timestamptz
+
+  buyer    User         @relation("BuyerOrders", fields: [buyerUserId], references: [id])
+  seller   Seller       @relation(fields: [sellerId], references: [id])
+  items    OrderItem[]
+  events   OrderEvent[]
+  shipment Shipment?
+  dispute  Dispute?
+  refunds  Refund[]
+  invoice  Invoice?
+
+  @@unique([buyerUserId, idempotencyKey])
+  @@index([state, releaseAt])
+  @@index([state, paymentExpiresAt])
+  @@index([sellerId, createdAt(sort: Desc)])
+  @@index([buyerUserId, createdAt(sort: Desc)])
+  @@map("orders")
+}
+
+model OrderItem {
+  id                String  @id @default(uuid(7)) @db.Uuid
+  orderId           String  @map("order_id") @db.Uuid
+  listingId         String  @map("listing_id") @db.Uuid
+  pricePaisa        Int     @map("price_paisa")
+  titleSnapshot     String  @map("title_snapshot")
+  consignorId       String? @map("consignor_id") @db.Uuid
+  consignorShareBps Int?    @map("consignor_share_bps")
+  order             Order   @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  listing           Listing @relation(fields: [listingId], references: [id])
+
+  @@index([orderId])
+  @@index([listingId])
+  @@map("order_items")
+}
+
+/// Append-only audit trail of every order state change.
+model OrderEvent {
+  id        BigInt     @id @default(autoincrement())
+  orderId   String     @map("order_id") @db.Uuid
+  fromState OrderState @map("from_state")
+  toState   OrderState @map("to_state")
+  event     String
+  actorType ActorType  @map("actor_type")
+  actorId   String?    @map("actor_id")
+  payload   Json       @default("{}")
+  at        DateTime   @default(now()) @db.Timestamptz
+  order     Order      @relation(fields: [orderId], references: [id])
+
+  @@index([orderId, id])
+  @@map("order_events")
+}
+
+/// Promo codes: a code buyers type at checkout. sellerId null = a platform code (Pikzu pays);
+/// otherwise the shop pays and it only applies to that shop's items (optionally one listing).
+model PromoCode {
+  id               String    @id @default(uuid(7)) @db.Uuid
+  code             String    @unique
+  sellerId         String?   @map("seller_id") @db.Uuid
+  listingId        String?   @map("listing_id") @db.Uuid
+  /// percent | amount
+  kind             String
+  /// Percent (1-90) or paisa off.
+  value            Int
+  maxDiscountPaisa Int?      @map("max_discount_paisa")
+  minOrderPaisa    Int       @default(0) @map("min_order_paisa")
+  firstOrderOnly   Boolean   @default(false) @map("first_order_only")
+  startsAt         DateTime? @map("starts_at") @db.Timestamptz
+  endsAt           DateTime? @map("ends_at") @db.Timestamptz
+  maxUses          Int?      @map("max_uses")
+  perUserLimit     Int       @default(1) @map("per_user_limit")
+  /// Shown on the items it applies to (feed and item page) as an offer; private codes are shared by the seller.
+  public           Boolean   @default(false)
+  uses             Int       @default(0)
+  active           Boolean   @default(true)
+  createdAt        DateTime  @default(now()) @map("created_at") @db.Timestamptz
+
+  @@index([sellerId])
+  @@map("promo_codes")
+}
+
+model PromoRedemption {
+  id            String   @id @default(uuid(7)) @db.Uuid
+  promoCodeId   String   @map("promo_code_id") @db.Uuid
+  userId        String   @map("user_id")
+  orderId       String   @unique @map("order_id") @db.Uuid
+  discountPaisa Int      @map("discount_paisa")
+  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz
+
+  @@index([promoCodeId, userId])
+  @@map("promo_redemptions")
+}
+

@@ -1,0 +1,66 @@
+# ── Dependencies & build output ──────────────────────────
+node_modules/
+dist/
+.next/
+out/
+coverage/
+.turbo/
+*.tsbuildinfo
+next-env.d.ts
+apps/api/openapi.json
+
+# ── Environment & secrets ────────────────────────────────
+.env
+.env.*
+!.env.example
+*.pem
+*.p12
+*.jks
+*.keystore
+keystore.properties
+service-account*.json
+android/app/google-services.json
+
+# ── Local data ───────────────────────────────────────────
+.storage/
+apps/api/.storage.bak-local
+
+# ── Logs & crash dumps ───────────────────────────────────
+*.log
+hs_err_pid*
+replay_pid*
+
+# ── Android ──────────────────────────────────────────────
+android/.gradle/
+android/build/
+android/**/build/
+android/local.properties
+android/.idea/
+android/.kotlin/
+android/captures/
+*.iml
+*.apk
+*.aab
+
+# ── Editor & OS ──────────────────────────────────────────
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+
+# ── AI assistants & internal dev notes (local only) ─────
+.claude/
+.serena/
+.impeccable/
+.cursor/
+.codex/
+.gemini/
+.windsurf/
+.aider*
+.planning/
+.gsd/
+graphify-out/
+CLAUDE.md
+AGENTS.md
+GEMINI.md
+docs/

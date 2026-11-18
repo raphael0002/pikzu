@@ -1,0 +1,59 @@
+enum ShipmentStatus {
+  booked
+  picked_up
+  in_transit
+  delivered
+  failed
+  returned
+  cancelled
+}
+
+model Shipment {
+  id             String          @id @default(uuid(7)) @db.Uuid
+  orderId        String          @unique @map("order_id") @db.Uuid
+  courier        CourierCode
+  courierRef     String          @map("courier_ref")
+  status         ShipmentStatus  @default(booked)
+  codAmountPaisa Int             @default(0) @map("cod_amount_paisa")
+  lastRaw        Json?           @map("last_raw")
+  lastPolledAt   DateTime?       @map("last_polled_at") @db.Timestamptz
+  pickedUpAt     DateTime?       @map("picked_up_at") @db.Timestamptz
+  deliveredAt    DateTime?       @map("delivered_at") @db.Timestamptz
+  createdAt      DateTime        @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt      DateTime        @updatedAt @map("updated_at") @db.Timestamptz
+  order          Order           @relation(fields: [orderId], references: [id])
+  events         ShipmentEvent[]
+
+  @@unique([courier, courierRef])
+  @@index([status, lastPolledAt])
+  @@map("shipments")
+}
+
+model ShipmentEvent {
+  id         BigInt         @id @default(autoincrement())
+  shipmentId String         @map("shipment_id") @db.Uuid
+  status     ShipmentStatus
+  raw        Json
+  occurredAt DateTime       @map("occurred_at") @db.Timestamptz
+  dedupeKey  String         @unique @map("dedupe_key")
+  createdAt  DateTime       @default(now()) @map("created_at") @db.Timestamptz
+  shipment   Shipment       @relation(fields: [shipmentId], references: [id])
+
+  @@index([shipmentId, occurredAt])
+  @@map("shipment_events")
+}
+
+/// Maps our district/municipality to each courier's zone/branch code and price.
+/// municipality = '' is the district-wide default.
+model CourierZone {
+  courier          CourierCode
+  district         String
+  municipality     String      @default("")
+  zoneCode         String      @map("zone_code")
+  deliveryFeePaisa Int         @map("delivery_fee_paisa")
+  etaDays          Int         @map("eta_days")
+  codSupported     Boolean     @default(true) @map("cod_supported")
+
+  @@id([courier, district, municipality])
+  @@map("courier_zones")
+}
