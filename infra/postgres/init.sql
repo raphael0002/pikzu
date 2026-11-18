@@ -1,5 +1,5 @@
--- Runs after the postgis image's 10_postgis.sh (mounted as 20-init.sql).
--- The image installs tiger/topology extensions we don't use; Prisma treats them as drift.
+-- Local dev only (mounted as 20-init.sql). The drops below clean up tiger/topology extensions
+-- that the old postgis/postgis base image installed; Prisma treats them as drift.
 CREATE DATABASE pikzu_test OWNER pikzu;
 
 \connect pikzu

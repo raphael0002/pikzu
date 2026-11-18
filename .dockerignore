@@ -1,0 +1,17 @@
+**/node_modules
+**/.next
+**/dist
+**/.turbo
+**/*.tsbuildinfo
+**/.env
+**/.env.*
+**/.storage*
+**/.impeccable
+.git
+.github
+.husky
+.claude
+.serena
+android
+docs
+services/ml/models
