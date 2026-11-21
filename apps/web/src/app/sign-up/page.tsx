@@ -1,14 +1,17 @@
 'use client';
 
+import { useAppConfig } from '@/lib/config';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useState, type FormEvent } from 'react';
 import { PasswordInput, VerifyEmailStep } from '@/components/auth-fields';
-import { Alert, Button, Field, Page } from '@/components/ui';
+import { AuthShell, GoogleButton, OrDivider } from '@/components/auth-shell';
+import { Alert, Button, ButtonLink, Field } from '@/components/ui';
 import { authClient } from '@/lib/auth-client';
 
 export default function SignUpPage() {
   const router = useRouter();
+  const cfg = useAppConfig();
   const [sentTo, setSentTo] = useState<string>();
   const [error, setError] = useState<string>();
   const [busy, setBusy] = useState(false);
@@ -35,7 +38,7 @@ export default function SignUpPage() {
 
   if (sentTo) {
     return (
-      <Page title="Verify your email">
+      <AuthShell title="Verify your email" subtitle="One quick step and your account is ready.">
         <VerifyEmailStep
           email={sentTo}
           onVerified={() => {
@@ -43,12 +46,24 @@ export default function SignUpPage() {
             router.refresh();
           }}
         />
-      </Page>
+      </AuthShell>
     );
   }
 
+  if (!cfg.signups)
+    return (
+      <AuthShell title="Sign-ups are paused" subtitle="We’ll be back shortly.">
+        <Alert tone="info">
+          New accounts are paused for a short while. If you already have an account, you can sign in.
+        </Alert>
+        <ButtonLink href="/sign-in" size="lg" className="w-full">
+          Sign in
+        </ButtonLink>
+      </AuthShell>
+    );
+
   return (
-    <Page title="Create your account">
+    <AuthShell title="Create your account" subtitle="Buy safely and sell your closet in minutes.">
       {error && <Alert tone="error">{error}</Alert>}
       <form onSubmit={submit} className="space-y-4">
         <Field label="Full name" name="name" autoComplete="name" required minLength={2} />
@@ -62,23 +77,29 @@ export default function SignUpPage() {
           maxLength={128}
           hint="At least 10 characters. Avoid passwords you use elsewhere."
         />
-        <Button type="submit" disabled={busy} className="w-full">
-          {busy ? 'Creating…' : 'Create account'}
+        <Button type="submit" size="lg" loading={busy} className="w-full">
+          Create account
         </Button>
       </form>
-      <Button
-        variant="secondary"
-        className="w-full"
-        onClick={() => authClient.signIn.social({ provider: 'google', callbackURL: '/' })}
-      >
-        Continue with Google
-      </Button>
-      <p className="text-sm text-muted">
+      <OrDivider />
+      <GoogleButton callbackURL="/" />
+      <p className="text-center text-body-m text-muted">
         Already have an account?{' '}
-        <Link href="/sign-in" className="text-text underline">
+        <Link href="/sign-in" className="text-title-s text-text underline-offset-4 hover:underline">
           Sign in
         </Link>
       </p>
-    </Page>
+      <p className="text-center text-body-s text-muted">
+        By creating an account you agree to the{' '}
+        <Link href="/terms" className="underline hover:text-text">
+          terms
+        </Link>{' '}
+        and{' '}
+        <Link href="/privacy" className="underline hover:text-text">
+          privacy policy
+        </Link>
+        .
+      </p>
+    </AuthShell>
   );
 }

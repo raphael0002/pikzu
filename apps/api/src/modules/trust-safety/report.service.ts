@@ -1,8 +1,11 @@
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
-import { PrismaClient, type ReportTarget, type TxClient } from '@pikzu/db';
+import { PrismaClient, ReportStatus, type Prisma, type ReportTarget, type TxClient } from '@pikzu/db';
 import { AuditService } from '../../platform/audit/audit.service.js';
+import { ilike, tally, type PageInput } from '../../platform/http/paging.js';
 import { Outbox } from '../../platform/outbox/outbox.js';
 import type { AuthUser } from '../identity/decorators.js';
+
+export const REPORT_STATUSES = Object.values(ReportStatus);
 
 export type ReportAction = 'dismiss' | 'remove_listing' | 'suspend_seller' | 'ban_user';
 
@@ -34,8 +37,34 @@ export class ReportService {
     return { id: report.id, status: report.status };
   }
 
-  queue() {
-    return this.db.report.findMany({ where: { status: 'open' }, orderBy: { createdAt: 'asc' }, take: 200 });
+  /** Default: open reports, oldest first. `q` matches the reason, details or the target id. */
+  async list(
+    q: PageInput<'createdAt'> & {
+      status?: ReportStatus | 'all' | undefined;
+      targetType?: ReportTarget | undefined;
+    },
+  ) {
+    const term = q.q?.trim();
+    const base: Prisma.ReportWhereInput = {
+      ...(q.targetType ? { targetType: q.targetType } : {}),
+      ...(term ? { OR: [{ reason: ilike(term) }, { details: ilike(term) }, { targetId: term }] } : {}),
+    };
+    const where: Prisma.ReportWhereInput = {
+      ...base,
+      ...(q.status === 'all' ? {} : { status: q.status ?? 'open' }),
+    };
+    const dir = q.sort ? q.dir : 'asc';
+    const [items, total, groups] = await Promise.all([
+      this.db.report.findMany({
+        where,
+        orderBy: [{ createdAt: dir }, { id: dir }],
+        take: q.limit,
+        skip: q.offset,
+      }),
+      this.db.report.count({ where }),
+      this.db.report.groupBy({ by: ['status'], where: base, _count: true }),
+    ]);
+    return { total, items, counts: tally(groups, 'status', REPORT_STATUSES) };
   }
 
   async resolve(staff: AuthUser, reportId: string, action: ReportAction, note: string, ip?: string) {

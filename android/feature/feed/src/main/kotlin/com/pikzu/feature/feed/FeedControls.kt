@@ -78,7 +78,9 @@ internal fun Scrubber(player: ExoPlayer, onScrubbing: (Boolean) -> Unit, modifie
     LaunchedEffect(player) {
         while (isActive) {
             withFrameMillis { }
-            if (drag == null) progress = progressFraction(player.currentPosition, player.knownDuration())
+            // Quantised to ~2 px steps: the state only changes (and the feed only redraws) when
+            // the hairline visibly moves, not on every display frame.
+            if (drag == null) progress = (progressFraction(player.currentPosition, player.knownDuration()) * 600).toInt() / 600f
         }
     }
     val dragging = drag != null

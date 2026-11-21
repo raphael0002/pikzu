@@ -1,0 +1,63 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Pikzu animated splash icon for the Android 12+ SplashScreen API (~1 s), on solid Pikzu Black.
+     288dp canvas, no icon background: the mark is about 112dp tall, well inside the 192dp visible circle.
+     Sequence: stem grows up, bowl swings open on its hinge, play button pops, orange heel kicks in. -->
+<animated-vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt">
+    <aapt:attr name="android:drawable">
+        <vector android:width="288dp" android:height="288dp" android:viewportWidth="288" android:viewportHeight="288">
+            <group android:translateX="73.725" android:translateY="73.725" android:scaleX="0.54902" android:scaleY="0.54902">
+                <group android:name="stem" android:pivotX="96" android:pivotY="154" android:scaleY="0">
+                    <path android:fillColor="#FFFFFFFF" android:pathData="M64 40 A14 14 0 0 1 78 26 H128 V154 H64 Z"/>
+                </group>
+                <group android:name="bowl" android:pivotX="128" android:pivotY="90" android:rotation="-180">
+                    <path android:name="bowl_path" android:fillColor="#FFFFFFFF" android:fillAlpha="0" android:pathData="M127 26 H128 A64 64 0 0 1 128 154 H127 Z"/>
+                </group>
+                <group android:name="play" android:pivotX="136" android:pivotY="90" android:scaleX="0" android:scaleY="0">
+                    <path android:fillColor="#FF0B0B0D" android:pathData="M123.91 67.33 L155.68 85.67 A5 5 0 0 1 155.68 94.33 L123.91 112.67 A5 5 0 0 1 116.41 108.34 L116.41 71.66 A5 5 0 0 1 123.91 67.33 Z"/>
+                </group>
+                <group android:name="heel" android:pivotX="128" android:pivotY="166" android:scaleX="0" android:scaleY="0" android:rotation="35">
+                    <path android:fillColor="#FFFF6A1A" android:pathData="M128 166 H64 A64 64 0 0 0 128 230 Z"/>
+                </group>
+            </group>
+        </vector>
+    </aapt:attr>
+    <target android:name="stem">
+        <aapt:attr name="android:animation">
+            <set>
+                <objectAnimator android:propertyName="scaleY" android:valueFrom="0" android:valueTo="1" android:duration="350" android:startOffset="0" android:interpolator="@android:interpolator/decelerate_cubic" android:valueType="floatType"/>
+            </set>
+        </aapt:attr>
+    </target>
+    <target android:name="bowl">
+        <aapt:attr name="android:animation">
+            <set>
+                <objectAnimator android:propertyName="rotation" android:valueFrom="-180" android:valueTo="0" android:duration="420" android:startOffset="200" android:interpolator="@android:interpolator/overshoot" android:valueType="floatType"/>
+            </set>
+        </aapt:attr>
+    </target>
+    <target android:name="bowl_path">
+        <aapt:attr name="android:animation">
+            <set>
+                <objectAnimator android:propertyName="fillAlpha" android:valueFrom="0" android:valueTo="1" android:duration="1" android:startOffset="200" android:interpolator="@android:interpolator/linear" android:valueType="floatType"/>
+            </set>
+        </aapt:attr>
+    </target>
+    <target android:name="play">
+        <aapt:attr name="android:animation">
+            <set>
+                <objectAnimator android:propertyName="scaleX" android:valueFrom="0" android:valueTo="1" android:duration="260" android:startOffset="560" android:interpolator="@android:interpolator/overshoot" android:valueType="floatType"/>
+                <objectAnimator android:propertyName="scaleY" android:valueFrom="0" android:valueTo="1" android:duration="260" android:startOffset="560" android:interpolator="@android:interpolator/overshoot" android:valueType="floatType"/>
+            </set>
+        </aapt:attr>
+    </target>
+    <target android:name="heel">
+        <aapt:attr name="android:animation">
+            <set>
+                <objectAnimator android:propertyName="scaleX" android:valueFrom="0" android:valueTo="1" android:duration="300" android:startOffset="700" android:interpolator="@android:interpolator/overshoot" android:valueType="floatType"/>
+                <objectAnimator android:propertyName="scaleY" android:valueFrom="0" android:valueTo="1" android:duration="300" android:startOffset="700" android:interpolator="@android:interpolator/overshoot" android:valueType="floatType"/>
+                <objectAnimator android:propertyName="rotation" android:valueFrom="35" android:valueTo="0" android:duration="300" android:startOffset="700" android:interpolator="@android:interpolator/decelerate_cubic" android:valueType="floatType"/>
+            </set>
+        </aapt:attr>
+    </target>
+</animated-vector>

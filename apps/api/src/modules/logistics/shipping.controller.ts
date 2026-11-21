@@ -6,7 +6,8 @@ import { CurrentUser, Public, Roles, type AuthUser } from '../identity/decorator
 import { CodRemittanceService } from './cod-remittance.service.js';
 import { ShipmentService } from './shipment.service.js';
 
-const courier = z.enum(['ncm', 'pathao']);
+/** A courier code from the couriers table (validated against it in the service). */
+const courier = z.string().regex(/^[a-z][a-z0-9_]{1,29}$/);
 
 class ShipDto extends createZodDto(z.object({ weightKg: z.number().min(0.1).max(30).default(0.5) })) {}
 

@@ -1,29 +1,130 @@
 @import 'tailwindcss';
 @import '@pikzu/design-tokens/tokens.css';
+@import 'tw-animate-css';
+@import 'shadcn/tailwind.css';
 
-/* Design tokens → Tailwind utilities (bg-surface, text-muted, rounded-card, …). */
+@custom-variant dark (&:is(.dark *));
+
+/*
+ * shadcn/ui semantic tokens (background, card, primary, muted, accent …) mapped to the Pikzu
+ * palette in :root below, plus Pikzu extras (surface-2/3, protected, progress, danger, prism).
+ * Naming follows shadcn: `text-muted-foreground` for secondary text, `primary` for marigold,
+ * `bg-muted`/`bg-accent` for quiet surfaces and hovers.
+ */
 @theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-chart-1: var(--chart-1);
+  --color-chart-2: var(--chart-2);
+  --color-chart-3: var(--chart-3);
+  --color-chart-4: var(--chart-4);
+  --color-chart-5: var(--chart-5);
+  --color-sidebar: var(--sidebar);
+  --color-sidebar-foreground: var(--sidebar-foreground);
+  --color-sidebar-primary: var(--sidebar-primary);
+  --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
+  --color-sidebar-accent: var(--sidebar-accent);
+  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+  --color-sidebar-border: var(--sidebar-border);
+  --color-sidebar-ring: var(--sidebar-ring);
+
+  /* Pikzu extras */
   --color-bg: var(--pz-color-bg);
   --color-surface: var(--pz-color-surface);
   --color-surface-2: var(--pz-color-surface-2);
-  --color-border: var(--pz-color-border);
+  --color-surface-3: var(--pz-color-surface-3);
+  --color-border-strong: var(--pz-color-border-strong);
   --color-text: var(--pz-color-text);
-  --color-muted: var(--pz-color-text-muted);
-  --color-accent: var(--pz-color-accent);
-  --color-accent-ink: var(--pz-color-accent-ink);
   --color-protected: var(--pz-color-protected);
   --color-progress: var(--pz-color-progress);
   --color-danger: var(--pz-color-danger);
+  --color-lilac: var(--pz-color-prism-lilac);
+  --color-sky: var(--pz-color-prism-sky);
+  --color-pink: var(--pz-color-prism-pink);
+  --color-violet: var(--pz-color-prism-violet);
   --color-scrim: var(--pz-color-scrim);
-  --radius-card: var(--pz-radius-card);
-  --font-sans: var(--font-inter), var(--font-devanagari), system-ui, sans-serif;
+
+  --radius-sm: calc(var(--radius) * 0.6);
+  --radius-md: calc(var(--radius) * 0.8);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) * 1.4);
+  --radius-2xl: calc(var(--radius) * 1.8);
+  --radius-3xl: calc(var(--radius) * 2.2);
+  --radius-4xl: calc(var(--radius) * 2.6);
+  --radius-card: calc(var(--radius) * 1.4);
+  --radius-control: var(--radius);
+
+  --font-sans: var(--font-inter, system-ui), system-ui, sans-serif;
+  --font-heading: var(--font-inter, system-ui), system-ui, sans-serif;
+  --shadow-pop: 0 12px 32px -8px rgb(0 0 0 / 0.6), 0 0 0 1px rgb(255 255 255 / 0.06);
+  --ease-enter: var(--pz-ease-enter);
+  --ease-exit: var(--pz-ease-exit);
+  --animate-fade-in: fade-in 180ms var(--pz-ease-enter) both;
+  --animate-rise-in: rise-in 320ms var(--pz-ease-enter) both;
+  --animate-scale-in: scale-in 200ms var(--pz-ease-enter) both;
+  --animate-shimmer: shimmer 1.4s linear infinite;
+}
+
+@keyframes fade-in {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes rise-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+}
+@keyframes scale-in {
+  from {
+    opacity: 0;
+    transform: scale(0.96);
+  }
+}
+@keyframes grow {
+  from {
+    transform: scaleX(0);
+  }
+}
+@keyframes indeterminate {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(300%);
+  }
+}
+@keyframes shimmer {
+  from {
+    background-position: 200% 0;
+  }
+  to {
+    background-position: -200% 0;
+  }
 }
 
 html {
   color-scheme: dark;
   background: var(--pz-color-bg);
   color: var(--pz-color-text);
-  font-size: var(--pz-text-body-min);
+  font-size: 15px;
   -webkit-tap-highlight-color: transparent;
 }
 
@@ -31,10 +132,15 @@ body {
   min-height: 100dvh;
 }
 
-/* Every interactive control meets the 44 px minimum touch target. */
+/* Thin, quiet scrollbars (tables and sidebars scroll a lot). */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--pz-color-border-strong) transparent;
+}
+
 .tap {
-  min-height: var(--pz-touch-target);
-  min-width: var(--pz-touch-target);
+  min-height: 40px;
+  min-width: 40px;
 }
 
 .scrollbar-none {
@@ -44,6 +150,43 @@ body {
   display: none;
 }
 
+.skeleton {
+  background: linear-gradient(
+    90deg,
+    var(--pz-color-surface-2) 25%,
+    var(--pz-color-surface-3) 50%,
+    var(--pz-color-surface-2) 75%
+  );
+  background-size: 200% 100%;
+  animation: var(--animate-shimmer);
+}
+
+/* Stagger children in (dashboard cards, rows of stats). */
+.stagger > * {
+  animation: var(--animate-rise-in);
+}
+.stagger > *:nth-child(2) {
+  animation-delay: 40ms;
+}
+.stagger > *:nth-child(3) {
+  animation-delay: 80ms;
+}
+.stagger > *:nth-child(4) {
+  animation-delay: 120ms;
+}
+.stagger > *:nth-child(5) {
+  animation-delay: 160ms;
+}
+.stagger > *:nth-child(n + 6) {
+  animation-delay: 200ms;
+}
+
+input[type='date']::-webkit-calendar-picker-indicator,
+input[type='datetime-local']::-webkit-calendar-picker-indicator {
+  filter: invert(0.8);
+  cursor: pointer;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
@@ -51,5 +194,57 @@ body {
     animation-duration: 0.01ms !important;
     transition-duration: 0.01ms !important;
     scroll-behavior: auto !important;
+  }
+}
+
+:root {
+  /* Admin is dark only. */
+  --radius: 0.625rem;
+  --background: var(--pz-color-bg);
+  --foreground: var(--pz-color-text);
+  --card: var(--pz-color-surface);
+  --card-foreground: var(--pz-color-text);
+  --popover: var(--pz-color-surface-2);
+  --popover-foreground: var(--pz-color-text);
+  --primary: var(--pz-color-accent);
+  --primary-foreground: var(--pz-color-accent-ink);
+  --secondary: var(--pz-color-surface-2);
+  --secondary-foreground: var(--pz-color-text);
+  --muted: var(--pz-color-surface-2);
+  --muted-foreground: var(--pz-color-text-muted);
+  --accent: var(--pz-color-surface-3);
+  --accent-foreground: var(--pz-color-text);
+  --destructive: var(--pz-color-danger);
+  --border: var(--pz-color-border);
+  --input: var(--pz-color-border);
+  --ring: var(--pz-color-accent);
+  --chart-1: #ffc929;
+  --chart-2: #9fd3ff;
+  --chart-3: #b9a7ff;
+  --chart-4: #12b76a;
+  --chart-5: #ffb3d9;
+  --sidebar: var(--pz-color-surface);
+  --sidebar-foreground: var(--pz-color-text);
+  --sidebar-primary: var(--pz-color-accent);
+  --sidebar-primary-foreground: var(--pz-color-accent-ink);
+  --sidebar-accent: var(--pz-color-surface-2);
+  --sidebar-accent-foreground: var(--pz-color-text);
+  --sidebar-border: var(--pz-color-border);
+  --sidebar-ring: var(--pz-color-accent);
+}
+
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
+  }
+  body {
+    @apply bg-background text-foreground;
+  }
+  button:not(:disabled),
+  [role='button']:not(:disabled) {
+    cursor: pointer;
+  }
+  html {
+    @apply font-sans;
   }
 }

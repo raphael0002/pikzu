@@ -1,5 +1,7 @@
 package com.pikzu.feature.orders
 
+import com.pikzu.core.designsystem.expressiveClickable
+import androidx.compose.material.icons.rounded.Close
 import com.pikzu.core.designsystem.ListRowsSkeleton
 import com.pikzu.core.designsystem.FormSkeleton
 import com.pikzu.core.designsystem.PikzuRefreshBox
@@ -165,11 +167,14 @@ class OrdersViewModel(private val api: PikzuApi) : ViewModel() {
         private set
     var needsSignIn by mutableStateOf(false)
         private set
+    var unpaid by mutableStateOf<List<OrderSummary>>(emptyList())
+        private set
 
     fun load(seller: Boolean = asSeller) {
         // Switching tabs clears the list; a refresh of the same tab keeps it on screen (no flash).
         if (seller != asSeller) orders = null
         asSeller = seller
+        if (!seller) viewModelScope.launch { apiCall { api.unpaidOrders() }.onSuccess { unpaid = it } }
         viewModelScope.launch {
             apiCall { api.orders(seller) }
                 .onSuccess {
@@ -209,6 +214,35 @@ fun OrdersScreen(onOpen: (String) -> Unit, onSignIn: () -> Unit, onBack: (() -> 
                 } else {
                     StatCard("In progress", open.toString(), Modifier.weight(1f), highlighted = open > 0)
                     StatCard("Completed", orders.count { it.state == "RELEASED" }.toString(), Modifier.weight(1f))
+                }
+            }
+        }
+
+        // Unpaid wallet checkouts: held for 30 minutes, not counted as orders.
+        if (!viewModel.asSeller && viewModel.unpaid.isNotEmpty()) {
+            PikzuCard {
+                Text("Finish paying", style = MaterialTheme.typography.titleMedium)
+                MutedText("These items are held for you for 30 minutes. Pay to send the order to the seller.")
+                viewModel.unpaid.forEach { o ->
+                    key(o.id) {
+                        Row(
+                            Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).expressiveClickable { onOpen(o.id) }.padding(vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            AsyncImage(
+                                o.poster?.let(::resolveMediaUrl),
+                                contentDescription = null,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.size(44.dp).clip(RoundedCornerShape(12.dp)).background(Pikzu.colors.marigold.copy(alpha = 0.25f)),
+                            )
+                            Column(Modifier.weight(1f)) {
+                                Text(o.title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                MutedText(formatNpr(o.totalPaisa))
+                            }
+                            Text("Pay now", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                        }
+                    }
                 }
             }
         }
@@ -297,6 +331,18 @@ class OrderViewModel(private val orderId: String, private val app: Application, 
     }
 
     fun refresh() = act { order = api.order(orderId) }
+
+    /** Unpaid wallet order: start (or restart) payment in the in-app wallet page. */
+    fun pay(gateway: String) = act {
+        com.pikzu.core.designsystem.InAppPayment.open(resolveMediaUrl(api.pay(orderId, gateway).launchUrl)) { refresh() }
+    }
+
+    fun cancel() = act {
+        val seller = order?.viewer == "seller"
+        api.cancelOrder(orderId, if (seller) "Cancelled by the seller" else "Cancelled by the buyer")
+        order = api.order(orderId)
+        com.pikzu.core.designsystem.Toasts.success("Order cancelled")
+    }
 
     fun confirmReceipt() = act {
         api.confirmReceipt(orderId)
@@ -426,7 +472,48 @@ fun OrderScreen(orderId: String, onBack: () -> Unit = {}, viewModel: OrderViewMo
             }
         }
         if (viewModel.disputeAssetId != null) DisputeForm(viewModel)
-        if (canShip(order)) {
+        val buyer = order.viewer == "buyer"
+        val online = order.paymentMethod != "cod"
+        if (buyer && online && order.state in setOf("CREATED", "PAYMENT_PENDING")) {
+            PikzuCard {
+                Text("Finish paying", style = MaterialTheme.typography.titleMedium)
+                MutedText("Pay to send this order to the seller. Pikzu holds the money until you confirm the item.")
+                listOf("esewa" to "Pay with eSewa", "khalti" to "Pay with Khalti").forEach { (gateway, label) ->
+                    PikzuButton(
+                        label,
+                        { viewModel.pay(gateway) },
+                        style = if (gateway == order.paymentMethod) PikzuButtonStyle.Marigold else PikzuButtonStyle.Tonal,
+                        loading = viewModel.busy && gateway == order.paymentMethod,
+                        enabled = !viewModel.busy,
+                    )
+                }
+            }
+        }
+        // Same rules as the web (order state machine): buyer before shipping, seller before pickup.
+        val cancellable = if (buyer) {
+            order.state == "CREATED" || (order.state == "PAYMENT_PENDING" && online) || (order.state == "READY_FOR_PICKUP" && !online)
+        } else {
+            (order.state == "PAID_HELD" && online) || order.state == "READY_FOR_PICKUP" || (order.state == "CREATED" && !online)
+        }
+        if (cancellable) {
+            PikzuButton(
+                "Cancel order",
+                {
+                    confirm.ask(
+                        "Cancel this order?",
+                        if (buyer && online && order.state != "PAID_HELD") "Nothing has been paid yet. The item goes back on sale." else "The item goes back on sale and any payment is refunded in full.",
+                        "Cancel order",
+                        danger = true,
+                        icon = Icons.Rounded.Close,
+                        action = viewModel::cancel,
+                    )
+                },
+                style = PikzuButtonStyle.Outline,
+                enabled = !viewModel.busy,
+                icon = Icons.Rounded.Close,
+            )
+        }
+        if (order.viewer == "seller" && canShip(order)) {
             PikzuCard {
                 Text("Ready to ship", style = MaterialTheme.typography.titleMedium)
                 MutedText("Pack the item exactly as shown in your clip. The courier picks it up from your address.")

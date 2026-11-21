@@ -28,7 +28,6 @@ import androidx.compose.material.icons.rounded.PrivacyTip
 import androidx.compose.material.icons.rounded.Gavel
 import androidx.compose.material.icons.automirrored.rounded.HelpOutline
 import com.pikzu.core.designsystem.BackButton
-import android.widget.Toast
 import com.pikzu.core.designsystem.rememberPhotoPicker
 import com.pikzu.core.designsystem.CropSpec
 import androidx.compose.ui.semantics.semantics
@@ -583,7 +582,7 @@ fun ProfileScreen(
         else -> ScreenColumn(Modifier.statusBarsPadding()) {
             var editing by remember { mutableStateOf(false) }
             val context = LocalContext.current
-            val pickPhoto = rememberPhotoPicker(CropSpec.Avatar, onPhoto = viewModel::setPhoto, onError = { Toast.makeText(context, it, Toast.LENGTH_LONG).show() })
+            val pickPhoto = rememberPhotoPicker(CropSpec.Avatar, onPhoto = viewModel::setPhoto, onError = { com.pikzu.core.designsystem.Toasts.error(it) })
             if (editing) EditProfileSheet(me.name, me.email, me.image, viewModel, onPhoto = pickPhoto, onDismiss = { editing = false })
             // Profile header: photo, name and email on one aligned row; one clear action underneath.
             PikzuCard(Modifier.padding(top = 8.dp)) {
@@ -621,7 +620,7 @@ fun ProfileScreen(
                         Column(Modifier.weight(1f)) {
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                                 Text("@${seller.handle}", style = MaterialTheme.typography.titleMedium)
-                                if (seller.kycStatus == "approved") Icon(Icons.Rounded.Verified, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.secondary)
+                                if (seller.kycStatus == "verified") Icon(Icons.Rounded.Verified, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.secondary)
                             }
                             MutedText(verificationLabel(seller.kycStatus) + if (seller.isPro) " · Pro" else "")
                         }
@@ -695,7 +694,7 @@ fun ProfileScreen(
             )
             // Brand footer: wordmark and version.
             Column(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                PikzuWordmark(height = 22.dp, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                PikzuWordmark(height = 22.dp)
                 MutedText("Version ${BuildConfig.VERSION_NAME} · Made in Nepal")
             }
             confirm.Host()

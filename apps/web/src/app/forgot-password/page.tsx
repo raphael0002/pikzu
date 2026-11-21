@@ -3,7 +3,8 @@
 import Link from 'next/link';
 import { useState, type FormEvent } from 'react';
 import { CODE_ERRORS, CodeInput, PasswordInput, ResendCode } from '@/components/auth-fields';
-import { Alert, Button, Field, Page } from '@/components/ui';
+import { AuthShell } from '@/components/auth-shell';
+import { Alert, Button, ButtonLink, Field } from '@/components/ui';
 import { api, errorMessage } from '@/lib/api';
 
 /** Forgotten password: email, then the 6-digit code and a new password. Every device is signed out. */
@@ -48,27 +49,30 @@ export default function ForgotPasswordPage() {
 
   if (done) {
     return (
-      <Page title="Password changed">
+      <AuthShell title="Password changed">
         <Alert tone="success">Your password is changed and every device was signed out.</Alert>
-        <Link href="/sign-in" className="underline">
+        <ButtonLink href="/sign-in" size="lg" className="w-full">
           Sign in
-        </Link>
-      </Page>
+        </ButtonLink>
+      </AuthShell>
     );
   }
   return (
-    <Page title="Reset your password">
+    <AuthShell
+      title="Reset your password"
+      subtitle={email ? undefined : 'We’ll email you a 6-digit code to set a new one.'}
+    >
       {error && <Alert tone="error">{error}</Alert>}
       {!email ? (
         <form onSubmit={requestCode} className="space-y-4">
           <Field label="Account email" name="email" type="email" autoComplete="email" required />
-          <Button type="submit" disabled={busy} className="w-full">
-            {busy ? 'Sending…' : 'Send code'}
+          <Button type="submit" size="lg" loading={busy} className="w-full">
+            Send code
           </Button>
         </form>
       ) : (
         <form onSubmit={reset} className="space-y-4">
-          <p className="text-sm text-muted">
+          <p className="text-body-m text-muted">
             If <span className="text-text">{email}</span> has an account, we sent it a 6-digit code.
           </p>
           <CodeInput value={code} onChange={setCode} />
@@ -81,12 +85,18 @@ export default function ForgotPasswordPage() {
             maxLength={128}
             hint="At least 10 characters."
           />
-          <Button type="submit" disabled={busy || code.length < 6} className="w-full">
-            {busy ? 'Saving…' : 'Save new password'}
+          <Button type="submit" size="lg" loading={busy} disabled={code.length < 6} className="w-full">
+            Save new password
           </Button>
           <ResendCode onResend={() => send(email)} />
         </form>
       )}
-    </Page>
+      <p className="text-center text-body-m text-muted">
+        Remembered it?{' '}
+        <Link href="/sign-in" className="text-title-s text-text underline-offset-4 hover:underline">
+          Sign in
+        </Link>
+      </p>
+    </AuthShell>
   );
 }

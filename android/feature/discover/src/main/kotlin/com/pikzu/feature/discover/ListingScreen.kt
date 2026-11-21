@@ -16,7 +16,6 @@ import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.LocalOffer
-import android.widget.Toast
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.platform.LocalClipboardManager
 import com.pikzu.core.network.Offer
@@ -690,7 +689,7 @@ private fun OffersSection(offers: List<Offer>) {
             Modifier.fillMaxWidth().clip(MaterialTheme.shapes.medium).background(SaleRed.copy(alpha = 0.10f))
                 .clickable(onClickLabel = "Copy code") {
                     clipboard.setText(AnnotatedString(o.code))
-                    Toast.makeText(context, "${o.code} copied. Use it at checkout.", Toast.LENGTH_SHORT).show()
+                    com.pikzu.core.designsystem.Toasts.success("${o.code} copied. Use it at checkout.")
                 }
                 .padding(horizontal = 14.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,

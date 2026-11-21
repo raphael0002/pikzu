@@ -163,6 +163,15 @@ export class UnifiedSearchQueryDto extends createZodDto(
     tab: z.enum(['top', 'shops', 'videos', 'hashtags']).default('top'),
     limit: z.coerce.number().int().min(1).max(40).default(20),
     offset: z.coerce.number().int().min(0).max(1000).default(0),
+    // Item filters, applied to the Top and Videos tabs (same meaning as GET /search).
+    category: z.string().max(60).optional(),
+    city: z.string().max(60).optional(),
+    size: z.string().max(20).optional(),
+    brand: z.string().max(60).optional(),
+    condition: z.string().max(30).optional(),
+    minPrice: z.coerce.number().int().min(0).optional(),
+    maxPrice: z.coerce.number().int().min(0).optional(),
+    sort: z.enum(['relevance', 'newest', 'price_asc', 'price_desc']).default('relevance'),
   }),
 ) {}
 

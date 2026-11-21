@@ -36,12 +36,15 @@ export class HashtagService {
     }
   }
 
-  /** Recent uses weigh three times as much as all-time uses; only live listings count. */
-  async trending(limit = 20) {
+  /**
+   * Recent uses weigh three times as much as all-time uses; only live listings count. With a
+   * category, only that category's listings (a category page's Hashtags tab).
+   */
+  async trending(limit = 20, category?: string) {
     const rows = await this.db.$queryRaw<{ tag: string; count: number }[]>`
       SELECT lh.tag, count(*)::int AS count
       FROM listing_hashtags lh JOIN listings l ON l.id = lh.listing_id
-      WHERE ${live}
+      WHERE ${live} ${category ? Prisma.sql`AND l.category_slug = ${category}` : Prisma.empty}
       GROUP BY lh.tag
       ORDER BY (count(*) FILTER (WHERE lh.created_at > now() - interval '7 days')) * 3 + count(*) DESC, lh.tag
       LIMIT ${Math.min(Math.max(limit, 1), 50)}`;

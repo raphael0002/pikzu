@@ -17,11 +17,13 @@ import {
 import { Redis } from 'ioredis';
 import { RouteConfig } from '@nestjs/platform-fastify';
 import { ApiTags } from '@nestjs/swagger';
-import { PrismaClient } from '@pikzu/db';
+import { BoostStatus, PrismaClient, type Prisma } from '@pikzu/db';
 import { createZodDto } from 'nestjs-zod';
 import { z } from 'zod';
+import { AuditService } from '../../platform/audit/audit.service.js';
+import { ilike, pageQuery, paged, sortBy, tally, type PageInput } from '../../platform/http/paging.js';
 import { Outbox } from '../../platform/outbox/outbox.js';
-import { OptionalUser, Public, Roles, type AuthUser } from '../identity/decorators.js';
+import { CurrentUser, OptionalUser, Public, Roles, type AuthUser } from '../identity/decorators.js';
 
 const link = z
   .string()
@@ -32,12 +34,16 @@ const link = z
     'Use #tag, category:<slug>, @handle or an https link',
   );
 
+/** explore: hero carousel. grid: native tiles in masonry grids. search: first-row tile when
+ * relevant to the query. category: one wide banner under a category header. */
+const placement = z.enum(['explore', 'grid', 'search', 'category']);
+
 class BannerDto extends createZodDto(
   z.object({
     title: z.string().trim().min(2).max(80),
     imageUrl: z.url().max(400),
     linkUrl: link,
-    placement: z.enum(['explore']).default('explore'),
+    placement: placement.default('explore'),
     sponsor: z.string().trim().max(60).nullable().optional(),
     active: z.boolean().default(true),
     startsAt: z.iso.datetime({ offset: true }).nullable().optional(),
@@ -50,6 +56,7 @@ class BannerPatchDto extends createZodDto(
     title: z.string().trim().min(2).max(80).optional(),
     imageUrl: z.url().max(400).optional(),
     linkUrl: link.optional(),
+    placement: placement.optional(),
     sponsor: z.string().trim().max(60).nullable().optional(),
     active: z.boolean().optional(),
     startsAt: z.iso.datetime({ offset: true }).nullable().optional(),
@@ -57,11 +64,67 @@ class BannerPatchDto extends createZodDto(
     sort: z.number().int().min(0).max(1000).optional(),
   }),
 ) {}
-class PlacementQuery extends createZodDto(z.object({ placement: z.enum(['explore']).default('explore') })) {}
+class PlacementQuery extends createZodDto(
+  z.object({
+    placement: placement.default('explore'),
+    /** search placement: the query, so only relevant banners come back. */
+    q: z.string().trim().max(80).optional(),
+    /** category placement: the category slug being viewed. */
+    category: z.string().trim().max(60).optional(),
+    /** client: the caller reports viewable impressions itself (POST /ads/impressions). */
+    track: z.enum(['server', 'client']).default('server'),
+  }),
+) {}
+class ImpressionsDto extends createZodDto(
+  z.object({
+    banners: z.array(z.uuid()).max(20).default([]),
+    boosts: z.array(z.uuid()).max(20).default([]),
+  }),
+) {}
+const BOOST_STATUSES = Object.values(BoostStatus);
 class BoostQueueQuery extends createZodDto(
-  z.object({ status: z.enum(['pending_review', 'active', 'rejected', 'expired']).default('pending_review') }),
+  pageQuery(['createdAt', 'amountPaisa', 'impressions'] as const).extend({
+    status: z.enum([...BOOST_STATUSES, 'all']).default('pending_review'),
+  }),
+) {}
+const BANNER_STATUSES = ['live', 'scheduled', 'ended', 'inactive'] as const;
+type BannerStatus = (typeof BANNER_STATUSES)[number];
+class BannerListQuery extends createZodDto(
+  pageQuery(['sort', 'createdAt', 'impressions', 'clicks'] as const).extend({
+    placement: placement.optional(),
+    status: z.enum([...BANNER_STATUSES, 'all']).optional(),
+  }),
 ) {}
 class RejectDto extends createZodDto(z.object({ note: z.string().trim().min(3).max(300) })) {}
+
+type BannerRow = { id: string; title: string; imageUrl: string; linkUrl: string; sponsor: string | null };
+
+/** Relevance rules for the search and category placements (pure, unit-tested). */
+export function pickBanners<T extends BannerRow>(
+  rows: T[],
+  q: { placement: string; q?: string; category?: string },
+): T[] {
+  if (q.placement === 'search') {
+    const terms = (q.q ?? '')
+      .toLowerCase()
+      .replace(/^[#@]+/, '')
+      .split(/\s+/)
+      .filter((t) => t.length >= 3);
+    if (!terms.length) return [];
+    const hit = rows.find((r) => {
+      const hay = `${r.title} ${r.sponsor ?? ''} ${r.linkUrl}`.toLowerCase();
+      return terms.some((t) => hay.includes(t));
+    });
+    return hit ? [hit] : [];
+  }
+  if (q.placement === 'category') {
+    const own = `category:${q.category ?? ''}`;
+    const fits = rows.filter((r) => !r.linkUrl.startsWith('category:') || r.linkUrl === own);
+    const best = fits.find((r) => r.linkUrl === own) ?? fits[0];
+    return best ? [best] : [];
+  }
+  return rows;
+}
 
 const date = (v: string | null | undefined) =>
   v === undefined ? undefined : v === null ? null : new Date(v);
@@ -76,13 +139,41 @@ export class AdsService {
     private readonly db: PrismaClient,
     private readonly outbox: Outbox,
     private readonly redis: Redis,
+    private readonly audit: AuditService,
   ) {}
 
-  boostQueue(status: 'pending_review' | 'active' | 'rejected' | 'expired') {
+  /** Oldest first by default (review queue). `q` matches the listing title or shop handle. */
+  async boostQueue(
+    q: PageInput<'createdAt' | 'amountPaisa' | 'impressions'> & { status: BoostStatus | 'all' },
+  ) {
+    const term = q.q?.trim();
+    const base: Prisma.BoostWhereInput = term
+      ? {
+          listing: {
+            OR: [
+              { title: ilike(term) },
+              { seller: { handle: { contains: term.replace(/^@/, '').toLowerCase() } } },
+            ],
+          },
+        }
+      : {};
+    const where: Prisma.BoostWhereInput = q.status === 'all' ? base : { ...base, status: q.status };
+    const [page, groups] = await Promise.all([
+      paged(this.boostRows(where, q), this.db.boost.count({ where })),
+      this.db.boost.groupBy({ by: ['status'], where: base, _count: true }),
+    ]);
+    return { ...page, counts: tally(groups, 'status', BOOST_STATUSES) };
+  }
+
+  private boostRows(
+    where: Prisma.BoostWhereInput,
+    q: PageInput<'createdAt' | 'amountPaisa' | 'impressions'>,
+  ) {
     return this.db.boost.findMany({
-      where: { status },
-      orderBy: { createdAt: 'asc' },
-      take: 100,
+      where,
+      orderBy: q.sort ? [sortBy(q.sort, q.dir), { id: q.dir }] : [{ createdAt: 'asc' }, { id: 'asc' }],
+      take: q.limit,
+      skip: q.offset,
       select: {
         id: true,
         tier: true,
@@ -127,12 +218,16 @@ export class AdsService {
     return { id, status: 'rejected' };
   }
 
-  /** Live banners for a placement; each fetch counts as one impression per banner. */
-  async banners(placement: string) {
+  /**
+   * Live banners for a placement. Search only returns banners whose title, sponsor or link
+   * matches the query; category prefers banners linking to that category and never shows one
+   * for another category. With track=server (Android) each fetch counts one impression.
+   */
+  async banners(q: PlacementQuery) {
     const now = new Date();
     const rows = await this.db.banner.findMany({
       where: {
-        placement,
+        placement: q.placement,
         active: true,
         AND: [
           { OR: [{ startsAt: null }, { startsAt: { lte: now } }] },
@@ -140,16 +235,46 @@ export class AdsService {
         ],
       },
       orderBy: [{ sort: 'asc' }, { createdAt: 'desc' }],
-      take: 8,
+      // ponytail: relevance filtered in memory over the top 50; move to SQL if banners pile up.
+      take: q.placement === 'search' || q.placement === 'category' ? 50 : 8,
       select: { id: true, title: true, imageUrl: true, linkUrl: true, sponsor: true },
     });
-    if (rows.length) {
+    const picked = pickBanners(rows, q);
+    if (picked.length && q.track === 'server') {
       await this.db.banner.updateMany({
-        where: { id: { in: rows.map((r) => r.id) } },
+        where: { id: { in: picked.map((r) => r.id) } },
         data: { impressions: { increment: 1 } },
       });
     }
-    return rows;
+    return picked;
+  }
+
+  /**
+   * Viewable impressions reported by the web (50% visible for 1 s), batched. Each viewer counts
+   * once per ad per hour, so refreshes and scrolling back don't inflate the numbers.
+   */
+  async impressions(dto: ImpressionsDto, viewerKey: string) {
+    const fresh = async (kind: string, ids: string[]) => {
+      const unique = [...new Set(ids)];
+      if (!unique.length) return [];
+      const tx = this.redis.multi();
+      for (const id of unique) tx.set(`ad-imp:${kind}:${id}:${viewerKey}`, '1', 'EX', 3_600, 'NX');
+      const res = (await tx.exec()) ?? [];
+      return unique.filter((_, i) => res[i]?.[1] === 'OK');
+    };
+    const [banners, boosts] = await Promise.all([fresh('b', dto.banners), fresh('x', dto.boosts)]);
+    await Promise.all([
+      banners.length &&
+        this.db.banner.updateMany({
+          where: { id: { in: banners } },
+          data: { impressions: { increment: 1 } },
+        }),
+      boosts.length &&
+        this.db.boost.updateMany({
+          where: { id: { in: boosts }, status: 'active' },
+          data: { impressions: { increment: 1 } },
+        }),
+    ]);
   }
 
   /** Counts one click per viewer (signed-in user, else IP) per banner per hour. */
@@ -158,33 +283,119 @@ export class AdsService {
     if (fresh) await this.db.banner.updateMany({ where: { id }, data: { clicks: { increment: 1 } } });
   }
 
-  allBanners() {
-    return this.db.banner.findMany({
-      orderBy: [{ placement: 'asc' }, { sort: 'asc' }, { createdAt: 'desc' }],
-    });
-  }
-
-  createBanner(dto: BannerDto) {
-    return this.db.banner.create({
-      data: {
-        ...dto,
-        sponsor: dto.sponsor ?? null,
-        startsAt: date(dto.startsAt) ?? null,
-        endsAt: date(dto.endsAt) ?? null,
+  /**
+   * Every banner (admin). live = on and inside its window; scheduled = on, not started yet;
+   * ended = past its end; inactive = switched off. `q` matches the title or sponsor.
+   */
+  async allBanners(
+    q: PageInput<'sort' | 'createdAt' | 'impressions' | 'clicks'> & {
+      placement?: string | undefined;
+      status?: BannerStatus | 'all' | undefined;
+    },
+  ) {
+    const now = new Date();
+    const term = q.q?.trim();
+    const base: Prisma.BannerWhereInput = {
+      ...(q.placement ? { placement: q.placement } : {}),
+      ...(term ? { OR: [{ title: ilike(term) }, { sponsor: ilike(term) }] } : {}),
+    };
+    const byStatus: Record<BannerStatus | 'all', Prisma.BannerWhereInput> = {
+      all: {},
+      live: {
+        active: true,
+        AND: [
+          { OR: [{ startsAt: null }, { startsAt: { lte: now } }] },
+          { OR: [{ endsAt: null }, { endsAt: { gt: now } }] },
+        ],
       },
+      scheduled: { active: true, startsAt: { gt: now }, OR: [{ endsAt: null }, { endsAt: { gt: now } }] },
+      ended: { endsAt: { lte: now } },
+      inactive: { active: false, OR: [{ endsAt: null }, { endsAt: { gt: now } }] },
+    };
+    const where: Prisma.BannerWhereInput = { AND: [base, byStatus[q.status ?? 'all']] };
+    const [page, ...badges] = await Promise.all([
+      paged(
+        this.db.banner.findMany({
+          where,
+          orderBy: q.sort
+            ? [sortBy(q.sort, q.dir), { id: q.dir }]
+            : [{ placement: 'asc' }, { sort: 'asc' }, { createdAt: 'desc' }, { id: 'desc' }],
+          take: q.limit,
+          skip: q.offset,
+        }),
+        this.db.banner.count({ where }),
+      ),
+      ...(['all', ...BANNER_STATUSES] as const).map((k) =>
+        this.db.banner.count({ where: { AND: [base, byStatus[k]] } }),
+      ),
+    ]);
+    const [all = 0, live = 0, scheduled = 0, ended = 0, inactive = 0] = badges as number[];
+    return { ...page, counts: { all, live, scheduled, ended, inactive } };
+  }
+
+  async createBanner(staff: AuthUser, dto: BannerDto, ip?: string) {
+    return this.db.$transaction(async (tx) => {
+      const banner = await tx.banner.create({
+        data: {
+          ...dto,
+          sponsor: dto.sponsor ?? null,
+          startsAt: date(dto.startsAt) ?? null,
+          endsAt: date(dto.endsAt) ?? null,
+        },
+      });
+      await this.audit.record(
+        {
+          actorUserId: staff.id,
+          action: 'banner.create',
+          targetType: 'banner',
+          targetId: banner.id,
+          metadata: { title: banner.title, placement: banner.placement, sponsor: banner.sponsor },
+          ...(ip ? { ip } : {}),
+        },
+        tx,
+      );
+      return banner;
     });
   }
 
-  async updateBanner(id: string, dto: BannerPatchDto) {
-    const { count } = await this.db.banner.updateMany({
-      where: { id },
-      data: { ...dto, startsAt: date(dto.startsAt), endsAt: date(dto.endsAt) },
+  async updateBanner(staff: AuthUser, id: string, dto: BannerPatchDto, ip?: string) {
+    await this.db.$transaction(async (tx) => {
+      const { count } = await tx.banner.updateMany({
+        where: { id },
+        data: { ...dto, startsAt: date(dto.startsAt), endsAt: date(dto.endsAt) },
+      });
+      if (!count) throw new NotFoundException();
+      await this.audit.record(
+        {
+          actorUserId: staff.id,
+          action: 'banner.update',
+          targetType: 'banner',
+          targetId: id,
+          metadata: { ...dto },
+          ...(ip ? { ip } : {}),
+        },
+        tx,
+      );
     });
-    if (!count) throw new NotFoundException();
   }
 
-  async deleteBanner(id: string) {
-    await this.db.banner.deleteMany({ where: { id } });
+  async deleteBanner(staff: AuthUser, id: string, ip?: string) {
+    await this.db.$transaction(async (tx) => {
+      const gone = await tx.banner.findUnique({ where: { id }, select: { title: true, placement: true } });
+      if (!gone) return;
+      await tx.banner.delete({ where: { id } });
+      await this.audit.record(
+        {
+          actorUserId: staff.id,
+          action: 'banner.delete',
+          targetType: 'banner',
+          targetId: id,
+          metadata: gone,
+          ...(ip ? { ip } : {}),
+        },
+        tx,
+      );
+    });
   }
 }
 
@@ -196,7 +407,15 @@ export class AdsController {
   @Public()
   @Get('banners')
   banners(@Query() q: PlacementQuery) {
-    return this.ads.banners(q.placement);
+    return this.ads.banners(q);
+  }
+
+  @Public()
+  @Post('ads/impressions')
+  @RouteConfig({ rateLimit: { max: 60, timeWindow: '1 minute' } })
+  @HttpCode(204)
+  impressions(@Body() dto: ImpressionsDto, @Ip() ip: string, @OptionalUser() viewer?: AuthUser) {
+    return this.ads.impressions(dto, viewer?.id ?? `ip:${ip}`);
   }
 
   @Public()
@@ -210,7 +429,7 @@ export class AdsController {
   @Roles('moderator')
   @Get('admin/ads/boosts')
   boostQueue(@Query() q: BoostQueueQuery) {
-    return this.ads.boostQueue(q.status);
+    return this.ads.boostQueue(q);
   }
 
   @Roles('moderator')
@@ -229,27 +448,32 @@ export class AdsController {
 
   @Roles('admin')
   @Get('admin/banners')
-  allBanners() {
-    return this.ads.allBanners();
+  allBanners(@Query() q: BannerListQuery) {
+    return this.ads.allBanners(q);
   }
 
   @Roles('admin')
   @Post('admin/banners')
-  createBanner(@Body() dto: BannerDto) {
-    return this.ads.createBanner(dto);
+  createBanner(@CurrentUser() staff: AuthUser, @Body() dto: BannerDto, @Ip() ip: string) {
+    return this.ads.createBanner(staff, dto, ip);
   }
 
   @Roles('admin')
   @Patch('admin/banners/:id')
   @HttpCode(204)
-  updateBanner(@Param('id', ParseUUIDPipe) id: string, @Body() dto: BannerPatchDto) {
-    return this.ads.updateBanner(id, dto);
+  updateBanner(
+    @CurrentUser() staff: AuthUser,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: BannerPatchDto,
+    @Ip() ip: string,
+  ) {
+    return this.ads.updateBanner(staff, id, dto, ip);
   }
 
   @Roles('admin')
   @Delete('admin/banners/:id')
   @HttpCode(204)
-  deleteBanner(@Param('id', ParseUUIDPipe) id: string) {
-    return this.ads.deleteBanner(id);
+  deleteBanner(@CurrentUser() staff: AuthUser, @Param('id', ParseUUIDPipe) id: string, @Ip() ip: string) {
+    return this.ads.deleteBanner(staff, id, ip);
   }
 }

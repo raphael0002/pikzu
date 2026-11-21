@@ -146,7 +146,7 @@ fun InterestsOnboarding(api: PikzuApi, context: Context, onDone: () -> Unit) {
     Box(Modifier.fillMaxSize().background(Night)) {
         Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().padding(horizontal = 20.dp)) {
             Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                PikzuWordmark(height = 26.dp, tint = Color.White)
+                PikzuWordmark(height = 26.dp, dark = true)
                 Spacer(Modifier.weight(1f))
                 TextButton(onClick = ::done) { Text("Skip", color = Color.White.copy(alpha = 0.7f)) }
             }

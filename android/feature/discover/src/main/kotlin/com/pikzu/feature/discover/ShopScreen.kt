@@ -31,7 +31,6 @@ import androidx.compose.material3.LoadingIndicator
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.rounded.PhotoCamera
 import androidx.compose.ui.platform.LocalContext
-import android.widget.Toast
 import com.pikzu.core.designsystem.rememberPhotoPicker
 import com.pikzu.core.designsystem.CropSpec
 import com.pikzu.core.network.cldSized
@@ -130,7 +129,7 @@ fun ShopScreen(
     ) {
         item(span = { GridItemSpan(maxLineSpan) }) {
             val context = LocalContext.current
-            val pickLogo = rememberPhotoPicker(CropSpec.Avatar, onPhoto = viewModel::setLogo, onError = { Toast.makeText(context, it, Toast.LENGTH_LONG).show() })
+            val pickLogo = rememberPhotoPicker(CropSpec.Avatar, onPhoto = viewModel::setLogo, onError = { com.pikzu.core.designsystem.Toasts.error(it) })
             ShopHeader(
                 shop,
                 onBack,

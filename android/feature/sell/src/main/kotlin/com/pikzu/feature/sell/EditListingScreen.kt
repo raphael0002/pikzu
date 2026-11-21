@@ -2,7 +2,6 @@ package com.pikzu.feature.sell
 
 import com.pikzu.core.designsystem.FormSkeleton
 import com.pikzu.core.designsystem.BackButton
-import android.widget.Toast
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -211,7 +210,7 @@ fun EditListingScreen(
         CropSpec.Listing,
         maxItems = (8 - viewModel.photos.size).coerceAtLeast(1),
         onPhoto = viewModel::addPhoto,
-        onError = { Toast.makeText(context, it, Toast.LENGTH_LONG).show() },
+        onError = { com.pikzu.core.designsystem.Toasts.error(it) },
     )
     Column(Modifier.fillMaxSize().imePadding()) {
         Row(Modifier.fillMaxWidth().statusBarsPadding().padding(start = 20.dp, end = 20.dp, top = 6.dp), verticalAlignment = Alignment.CenterVertically) {

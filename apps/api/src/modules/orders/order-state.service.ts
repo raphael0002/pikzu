@@ -1,6 +1,6 @@
 import { ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { nextOrderState, type OrderEvent, type OrderState } from '@pikzu/contracts';
-import { PrismaClient, type ActorType, type CourierCode, type Prisma, type TxClient } from '@pikzu/db';
+import { PrismaClient, type ActorType, type Prisma, type TxClient } from '@pikzu/db';
 import { Outbox } from '../../platform/outbox/outbox.js';
 import { LedgerService } from './ledger.service.js';
 import { codCollected, paymentCaptured, refundIssued, released, type OrderMoney } from './ledger-postings.js';
@@ -11,7 +11,7 @@ export interface Actor {
 }
 
 export interface TransitionOptions {
-  courier?: CourierCode;
+  courier?: string;
   reason?: string;
   payload?: Record<string, unknown>;
   /** Refunds: the gateway attempt being refunded. */
@@ -187,6 +187,8 @@ export class OrderStateService {
 
     if (to === 'CANCELLED') {
       await this.setListings(tx, listingIds, 'active');
+      // A cancelled order never used its promo code: the buyer can use it again.
+      await tx.promoRedemption.deleteMany({ where: { orderId: order.id } });
       if (event === 'DELIVERY_FAILED' && order.paymentMethod === 'cod') {
         const profile = await tx.buyerProfile.upsert({
           where: { userId: order.buyerUserId },

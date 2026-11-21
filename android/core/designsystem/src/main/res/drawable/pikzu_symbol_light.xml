@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Symbol for light surfaces (black P, orange heel). -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp" android:height="24dp" android:viewportWidth="256" android:viewportHeight="256">
+    <group android:translateX="0.000" android:translateY="0.000" android:scaleX="1.00000" android:scaleY="1.00000">
+        <path android:fillColor="#0B0B0D" android:fillType="evenOdd" android:pathData="M64 40 A14 14 0 0 1 78 26 H128 A64 64 0 0 1 128 154 H64 Z M123.91 67.33 L155.68 85.67 A5 5 0 0 1 155.68 94.33 L123.91 112.67 A5 5 0 0 1 116.41 108.34 L116.41 71.66 A5 5 0 0 1 123.91 67.33 Z"/>
+        <path android:fillColor="#FF6A1A" android:pathData="M128 166 H64 A64 64 0 0 0 128 230 Z"/>
+    </group>
+</vector>

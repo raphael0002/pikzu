@@ -39,6 +39,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material3.HorizontalDivider
@@ -65,7 +66,10 @@ import androidx.core.net.toUri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import coil3.compose.AsyncImage
+import com.pikzu.core.designsystem.DropdownField
 import com.pikzu.core.designsystem.EmptyState
+import com.pikzu.core.designsystem.NEPAL_PROVINCES
+import com.pikzu.core.designsystem.SuggestField
 import com.pikzu.core.designsystem.ErrorText
 import com.pikzu.core.designsystem.IconTile
 import com.pikzu.core.designsystem.Loading
@@ -119,8 +123,11 @@ class CheckoutViewModel(private val listingId: String, private val api: PikzuApi
     var needsSignIn by mutableStateOf(false)
         private set
 
-    /** One key per checkout screen: a retried tap returns the same order (API idempotency). */
-    private val orderKey = UUID.randomUUID().toString()
+    /**
+     * One key per distinct checkout (address, method, promo): a retried tap returns the same order
+     * (API idempotency) and changing a choice is a new request, not a reused key.
+     */
+    private val orderKeys = mutableMapOf<String, String>()
 
     /** Promo code as typed, the one the current quote includes, and why the last one failed. */
     var promoInput by mutableStateOf("")
@@ -177,21 +184,27 @@ class CheckoutViewModel(private val listingId: String, private val api: PikzuApi
         state = state.copy(method = method)
     }
 
-    fun addAddress(address: NewAddress, onSaved: () -> Unit) = busy {
-        val saved = api.addAddress(address)
-        state = state.copy(addresses = state.addresses + saved)
+    /** Adds a new address, or replaces [id] in place; either way it's selected and re-quoted (the fee follows the place). */
+    fun saveAddress(id: String?, address: NewAddress, onSaved: () -> Unit) = busy {
+        val saved = if (id == null) api.addAddress(address) else api.updateAddress(id, address)
+        val others = state.addresses.map { if (saved.isDefault && it.id != saved.id) it.copy(isDefault = false) else it }
+        state = state.copy(addresses = if (id == null) others + saved else others.map { if (it.id == id) saved else it })
         selectAddress(saved.id)
         onSaved()
     }
 
-    /** Places the order, then hands wallet payments to a Custom Tab; COD goes straight to the order. */
-    fun placeOrder(openWallet: (String) -> Unit, onOrder: (String) -> Unit) = busy {
+    /**
+     * Places the order, then opens the wallet inside the app; COD goes straight to the order. Leaving
+     * the wallet without paying lands on the order (Finish paying / switch wallet / cancel).
+     */
+    fun placeOrder(onOrder: (String) -> Unit) = busy {
         val addressId = state.addressId ?: return@busy
-        val order = api.placeOrder(listingId, addressId, state.method, orderKey, promoApplied)
+        val key = orderKeys.getOrPut("$addressId|${state.method}|${promoApplied.orEmpty()}") { UUID.randomUUID().toString() }
+        val order = api.placeOrder(listingId, addressId, state.method, key, promoApplied)
         if (state.method == "cod") {
             onOrder(order.id)
         } else {
-            openWallet(resolveMediaUrl(api.pay(order.id, state.method).launchUrl))
+            com.pikzu.core.designsystem.InAppPayment.open(resolveMediaUrl(api.pay(order.id, state.method).launchUrl)) { onOrder(order.id) }
         }
     }
 
@@ -225,6 +238,7 @@ fun CheckoutScreen(
     val context = LocalContext.current
     val state = viewModel.state
     var addingAddress by remember { mutableStateOf(false) }
+    var editingId by remember { mutableStateOf<String?>(null) }
     val listing = state.listing
     when {
         viewModel.needsSignIn -> Column(Modifier.fillMaxSize().statusBarsPadding().verticalScroll(rememberScrollState())) {
@@ -253,16 +267,39 @@ fun CheckoutScreen(
                     ChoiceCard(
                         selected = address.id == state.addressId,
                         title = "${address.recipientName} · ${address.phone}",
-                        subtitle = "${address.tole}, ward ${address.ward}, ${address.municipality} · near ${address.landmark}",
+                        subtitle = "${address.tole}, ward ${address.ward}, ${address.municipality}, ${address.district} · near ${address.landmark}",
                         leading = { IconTile(Icons.Rounded.Home) },
                         onClick = { viewModel.selectAddress(address.id) },
+                        trailing = {
+                            IconButton(onClick = {
+                                addingAddress = false
+                                editingId = address.id
+                            }) { Icon(Icons.Rounded.Edit, "Edit address") }
+                        },
                     )
                 }
-                AnimatedContent(addingAddress || state.addresses.isEmpty(), label = "address") { adding ->
-                    if (adding) {
-                        PikzuCard { AddressForm(busy = state.busy) { viewModel.addAddress(it) { addingAddress = false } } }
-                    } else {
+                // "" = no form open, "new" = adding, otherwise the id being edited.
+                val formKey = editingId ?: if (addingAddress || state.addresses.isEmpty()) "new" else ""
+                AnimatedContent(formKey, label = "address") { key ->
+                    val editing = state.addresses.firstOrNull { it.id == key }
+                    if (key.isEmpty()) {
                         PikzuButton("Add another address", { addingAddress = true }, style = PikzuButtonStyle.Outline, icon = Icons.Rounded.Add)
+                    } else {
+                        PikzuCard {
+                            AddressForm(
+                                initial = editing,
+                                busy = state.busy,
+                                onCancel = if (state.addresses.isEmpty()) null else ({
+                                    addingAddress = false
+                                    editingId = null
+                                }),
+                            ) {
+                                viewModel.saveAddress(editing?.id, it) {
+                                    addingAddress = false
+                                    editingId = null
+                                }
+                            }
+                        }
                     }
                 }
 
@@ -316,7 +353,7 @@ fun CheckoutScreen(
                     }
                     PikzuButton(
                         text = if (state.method == "cod") "Place order" else "Pay securely",
-                        onClick = { viewModel.placeOrder(openWallet = { openCustomTab(context, it) }, onOrder = onOrder) },
+                        onClick = { viewModel.placeOrder(onOrder = onOrder) },
                         modifier = Modifier.weight(1f),
                         style = PikzuButtonStyle.Marigold,
                         enabled = state.quote != null,
@@ -380,7 +417,14 @@ private fun Line(label: String, paisa: Long, bold: Boolean = false) {
 
 /** Selectable card: ink border and a popping check when chosen. */
 @Composable
-private fun ChoiceCard(selected: Boolean, title: String, subtitle: String?, leading: @Composable () -> Unit, onClick: () -> Unit) {
+private fun ChoiceCard(
+    selected: Boolean,
+    title: String,
+    subtitle: String?,
+    leading: @Composable () -> Unit,
+    onClick: () -> Unit,
+    trailing: (@Composable () -> Unit)? = null,
+) {
     val border by animateColorAsState(if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant, label = "choice")
     Row(
         Modifier
@@ -398,6 +442,7 @@ private fun ChoiceCard(selected: Boolean, title: String, subtitle: String?, lead
             Text(title, style = MaterialTheme.typography.titleSmall)
             if (subtitle != null) MutedText(subtitle)
         }
+        trailing?.invoke()
         AnimatedVisibility(selected, enter = scaleIn() + fadeIn(), exit = scaleOut() + fadeOut()) {
             Box(Modifier.size(26.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primary), contentAlignment = Alignment.Center) {
                 Icon(Icons.Rounded.Check, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onPrimary)
@@ -406,52 +451,81 @@ private fun ChoiceCard(selected: Boolean, title: String, subtitle: String?, lead
     }
 }
 
+/**
+ * New or edited address. Province, then district from dropdowns (same Nepal data as the shop
+ * location picker); municipality suggests the district's towns but takes any name.
+ */
 @Composable
-private fun AddressForm(busy: Boolean, onSave: (NewAddress) -> Unit) {
-    var name by remember { mutableStateOf("") }
-    var phone by remember { mutableStateOf("") }
-    var province by remember { mutableStateOf("3") }
-    var district by remember { mutableStateOf("Kathmandu") }
-    var municipality by remember { mutableStateOf("Kathmandu Metropolitan City") }
-    var ward by remember { mutableStateOf("") }
-    var tole by remember { mutableStateOf("") }
-    var landmark by remember { mutableStateOf("") }
+private fun AddressForm(initial: Address?, busy: Boolean, onCancel: (() -> Unit)?, onSave: (NewAddress) -> Unit) {
+    var name by remember { mutableStateOf(initial?.recipientName.orEmpty()) }
+    var phone by remember { mutableStateOf(initial?.phone.orEmpty()) }
+    var province by remember { mutableStateOf(initial?.province ?: 3) }
+    var district by remember { mutableStateOf(initial?.district ?: "Kathmandu") }
+    var municipality by remember { mutableStateOf(initial?.municipality ?: "Kathmandu Metropolitan City") }
+    var ward by remember { mutableStateOf(initial?.ward?.toString().orEmpty()) }
+    var tole by remember { mutableStateOf(initial?.tole.orEmpty()) }
+    var landmark by remember { mutableStateOf(initial?.landmark.orEmpty()) }
     val numbers = KeyboardOptions(keyboardType = KeyboardType.Number)
+    val place = NEPAL_PROVINCES.getOrNull(province - 1)
+    val known = place?.districts.orEmpty()
+    // An older hand-typed district outside the list stays selectable.
+    val districts = if (district.isBlank() || district in known) known else listOf(district) + known
+    val towns = place?.cities.orEmpty().filter { it.second == district }.map { it.first }
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Text("New address", style = MaterialTheme.typography.titleMedium)
+        Text(if (initial == null) "New address" else "Edit address", style = MaterialTheme.typography.titleMedium)
         Field(name, { name = it }, "Recipient name")
         Field(phone, { phone = it.filter(Char::isDigit).take(10) }, "Mobile (98XXXXXXXX)", keyboard = numbers)
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Field(province, { province = it.filter(Char::isDigit).take(1) }, "Province", Modifier.weight(1f), numbers)
-            Field(ward, { ward = it.filter(Char::isDigit).take(2) }, "Ward", Modifier.weight(1f), numbers)
+        DropdownField(
+            "Province",
+            place?.let { "$province · ${it.name}" }.orEmpty(),
+            NEPAL_PROVINCES.mapIndexed { i, p -> "${i + 1}" to "${i + 1} · ${p.name}" },
+        ) { picked ->
+            if (picked.toInt() != province) {
+                province = picked.toInt()
+                district = ""
+                municipality = ""
+            }
         }
-        Field(district, { district = it }, "District")
-        Field(municipality, { municipality = it }, "Municipality")
-        Field(tole, { tole = it }, "Tole / street")
+        DropdownField("District", district, districts.map { it to it }) { picked ->
+            if (picked != district) {
+                district = picked
+                municipality = ""
+            }
+        }
+        SuggestField("Municipality", municipality, towns, { municipality = it })
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Field(ward, { ward = it.filter(Char::isDigit).take(2) }, "Ward", Modifier.weight(1f), numbers)
+            Field(tole, { tole = it }, "Tole / street", Modifier.weight(2f))
+        }
         Field(landmark, { landmark = it }, "Landmark (e.g. opposite Bhatbhateni)")
         val valid = name.trim().length >= 2 && Regex("^9[678]\\d{8}$").matches(phone) &&
-            (province.toIntOrNull() ?: 0) in 1..7 && (ward.toIntOrNull() ?: 0) in 1..35 &&
+            province in 1..7 && (ward.toIntOrNull() ?: 0) in 1..35 &&
             district.trim().length >= 2 && municipality.trim().length >= 2 && tole.isNotBlank() && landmark.trim().length >= 3
-        PikzuButton(
-            "Save address",
-            enabled = valid,
-            loading = busy,
-            onClick = {
-                onSave(
-                    NewAddress(
-                        label = "Home",
-                        recipientName = name.trim(),
-                        phone = phone,
-                        province = province.toInt(),
-                        district = district.trim(),
-                        municipality = municipality.trim(),
-                        ward = ward.toInt(),
-                        tole = tole.trim(),
-                        landmark = landmark.trim(),
-                    ),
-                )
-            },
-        )
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (onCancel != null) TextButton(onClick = onCancel) { Text("Cancel") }
+            PikzuButton(
+                if (initial == null) "Save address" else "Save changes",
+                enabled = valid,
+                loading = busy,
+                modifier = Modifier.weight(1f),
+                onClick = {
+                    onSave(
+                        NewAddress(
+                            label = initial?.label ?: "Home",
+                            recipientName = name.trim(),
+                            phone = phone,
+                            province = province,
+                            district = district.trim(),
+                            municipality = municipality.trim(),
+                            ward = ward.toInt(),
+                            tole = tole.trim(),
+                            landmark = landmark.trim(),
+                            isDefault = initial?.isDefault ?: true,
+                        ),
+                    )
+                },
+            )
+        }
     }
 }
 

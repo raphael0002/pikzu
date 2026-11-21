@@ -7,7 +7,7 @@ import {
   UnauthorizedException,
 } from '@nestjs/common';
 import { WebhookAuthError, type Headers, type ShipmentStatus, type TrackingEvent } from '@pikzu/couriers';
-import { Prisma, PrismaClient, type CourierCode, type Shipment } from '@pikzu/db';
+import { Prisma, PrismaClient, type Shipment } from '@pikzu/db';
 import { AuditService } from '../../platform/audit/audit.service.js';
 import { FieldCipher } from '../../platform/crypto/field-cipher.js';
 import type { AuthUser } from '../identity/decorators.js';
@@ -46,7 +46,11 @@ export class ShipmentService {
       where: { id: orderId, seller: { userId: seller.id } },
       include: { items: { select: { titleSnapshot: true } }, shipment: true },
     });
-    if (!order) throw new NotFoundException();
+    if (!order)
+      throw new NotFoundException({
+        message: 'Only the shop that sold this order can book its pickup',
+        code: 'NOT_YOUR_SALE',
+      });
     if (order.shipment && order.shipment.status !== 'cancelled') return this.present(order.shipment);
     const ready =
       (order.paymentMethod === 'cod' && order.state === 'CREATED') ||
@@ -55,8 +59,24 @@ export class ShipmentService {
       throw new ConflictException({ message: 'This order is not ready to ship', code: 'NOT_READY_TO_SHIP' });
 
     const courier = order.courier ?? 'ncm';
-    const adapter = this.couriers.get(courier);
-    const zone = await this.zone(courier, order.shippingDistrict, order.shippingMunicipality);
+    const adapter = this.couriers.find(courier);
+    // No connected API, or the API courier has no zone for this place (remote districts, and
+    // later addresses abroad): never a dead end for the seller; ops book it by hand instead.
+    const zone = adapter
+      ? await this.zone(courier, order.shippingDistrict, order.shippingMunicipality).catch(() => null)
+      : null;
+    if (!adapter || !zone) {
+      // Manual courier (Upaya, or an API courier not connected yet): ops book it from the
+      // admin console. Record that the seller has packed it so it shows in ops' queue.
+      await this.audit.record({
+        actorUserId: seller.id,
+        action: 'shipment.pickup_requested',
+        targetType: 'order',
+        targetId: order.id,
+        metadata: { courier, weightKg, reason: adapter ? 'zone_not_served' : 'manual_courier' },
+      });
+      return { status: 'awaiting_booking' as const, courier };
+    }
     const address = this.cipher.decryptJson<AddressView>(order.shippingAddressEnc, ADDRESS_CONTEXT);
     const cod = order.paymentMethod === 'cod';
 
@@ -100,15 +120,12 @@ export class ShipmentService {
   }
 
   /** Ops fallback when a courier API is down or not connected yet. */
-  async bookManually(
-    staff: AuthUser,
-    orderId: string,
-    courier: CourierCode,
-    courierRef: string,
-    ip?: string,
-  ) {
+  async bookManually(staff: AuthUser, orderId: string, courier: string, courierRef: string, ip?: string) {
     const order = await this.db.order.findUnique({ where: { id: orderId } });
     if (!order) throw new NotFoundException();
+    if (!(await this.db.courier.findUnique({ where: { code: courier } }))) {
+      throw new NotFoundException({ message: `Unknown courier ${courier}`, code: 'COURIER_NOT_FOUND' });
+    }
     const shipment = await this.recordBooking(
       orderId,
       courier,
@@ -132,7 +149,7 @@ export class ShipmentService {
 
   private async recordBooking(
     orderId: string,
-    courier: CourierCode,
+    courier: string,
     courierRef: string,
     codAmountPaisa: number,
     actor: Actor,
@@ -156,7 +173,7 @@ export class ShipmentService {
     return this.present(shipment);
   }
 
-  async handleWebhook(courier: CourierCode, headers: Headers, body: unknown): Promise<{ applied: number }> {
+  async handleWebhook(courier: string, headers: Headers, body: unknown): Promise<{ applied: number }> {
     const adapter = this.couriers.find(courier);
     if (!adapter) throw new NotFoundException();
     let events: TrackingEvent[];
@@ -233,7 +250,7 @@ export class ShipmentService {
    * Applies one tracking event: dedupes it, advances the shipment monotonically and
    * moves the order (PICKED_UP / DELIVERED / DELIVERY_FAILED) in the same transaction.
    */
-  private async apply(courier: CourierCode, event: TrackingEvent, actor: Actor): Promise<boolean> {
+  private async apply(courier: string, event: TrackingEvent, actor: Actor): Promise<boolean> {
     const shipment = await this.db.shipment.findUnique({
       where: { courier_courierRef: { courier, courierRef: event.courierRef } },
     });
@@ -289,7 +306,7 @@ export class ShipmentService {
     }
   }
 
-  private async zone(courier: CourierCode, district: string, municipality: string): Promise<string> {
+  private async zone(courier: string, district: string, municipality: string): Promise<string> {
     const zone = await this.db.courierZone.findFirst({
       where: { courier, district, municipality: { in: [municipality, ''] } },
       orderBy: { municipality: 'desc' },

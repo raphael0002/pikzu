@@ -41,7 +41,6 @@ import com.pikzu.core.designsystem.IconTile
 import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.Switch
-import android.widget.Toast
 import com.pikzu.core.designsystem.rememberPhotoPicker
 import com.pikzu.core.designsystem.CropSpec
 import androidx.compose.ui.semantics.semantics
@@ -289,7 +288,7 @@ fun SellerHubScreen(
             BackButton(onBack)
             PageHeader("Seller hub", Modifier.weight(1f), subtitle = "@${profile.handle}")
             val context = LocalContext.current
-            val pickLogo = rememberPhotoPicker(CropSpec.Avatar, onPhoto = viewModel::setLogo, onError = { Toast.makeText(context, it, Toast.LENGTH_LONG).show() })
+            val pickLogo = rememberPhotoPicker(CropSpec.Avatar, onPhoto = viewModel::setLogo, onError = { com.pikzu.core.designsystem.Toasts.error(it) })
             Box(Modifier.padding(end = 4.dp).semantics { contentDescription = "Change shop logo" }.expressiveClickable { pickLogo() }) {
                 Avatar(profile.displayName, size = 56.dp, ring = true, imageUrl = cldSized(profile.avatarUrl, 224))
                 Box(

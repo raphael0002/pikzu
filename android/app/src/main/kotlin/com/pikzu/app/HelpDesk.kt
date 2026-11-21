@@ -1,6 +1,6 @@
 package com.pikzu.app
 
-import com.pikzu.feature.sell.DropdownField
+import com.pikzu.core.designsystem.DropdownField
 import com.pikzu.core.designsystem.rememberPhotoPicker
 import com.pikzu.core.designsystem.CropSpec
 import coil3.compose.AsyncImage

@@ -1,4 +1,14 @@
-import { Body, Controller, Get, Headers, HttpCode, Param, ParseUUIDPipe, Post } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  ForbiddenException,
+  Get,
+  Headers,
+  HttpCode,
+  Param,
+  ParseUUIDPipe,
+  Post,
+} from '@nestjs/common';
 import { CloudinaryImages } from '../../platform/storage/cloudinary-images.js';
 import { ApiExcludeEndpoint, ApiTags } from '@nestjs/swagger';
 import { CurrentUser, Public, type AuthUser } from '../identity/decorators.js';
@@ -23,6 +33,7 @@ export class MediaController {
   @Post('images/sign')
   @HttpCode(200)
   signImage(@CurrentUser() user: AuthUser, @Body() dto: SignImageDto) {
+    if (dto.purpose === 'banner' && !user.roles.includes('admin')) throw new ForbiddenException();
     return this.images.sign(user.id, dto.purpose);
   }
 

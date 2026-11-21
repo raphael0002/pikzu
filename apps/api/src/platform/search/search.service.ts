@@ -88,6 +88,9 @@ export class SearchService implements OnModuleInit {
             'sellerId',
           ],
           sortableAttributes: ['publishedAt', 'pricePaisa'],
+          // "sort" first: a chosen order (price, newest) wins over text relevance. With no sort
+          // requested the rule is a no-op, so relevance search ranks as before.
+          rankingRules: ['sort', 'words', 'typo', 'proximity', 'attribute', 'exactness'],
           // Romanized/Devanagari Nepali and common spellings (jutta → shoes, sari → saree).
           synonyms: searchSynonyms(),
           // Short fashion words ("denm", "jens") should still match.

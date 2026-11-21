@@ -1,0 +1,5 @@
+sdk.dir=C\:/Users/LEGION/AppData/Local/Android/Sdk
+pikzu.googleWebClientId=3033677404-mee3dqaqhka2gui0vj92bm02ajr1hqtf.apps.googleusercontent.com
+
+# USB device via `adb reverse tcp:4000 tcp:4000`
+pikzu.apiUrl=http://localhost:4000

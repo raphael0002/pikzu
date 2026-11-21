@@ -3,6 +3,7 @@ import { RouteConfig } from '@nestjs/platform-fastify';
 import { ApiTags } from '@nestjs/swagger';
 import { createZodDto } from 'nestjs-zod';
 import { z } from 'zod';
+import { pageFields } from '../../platform/http/paging.js';
 import { CurrentUser, Roles, type AuthUser } from '../identity/decorators.js';
 import { NotificationsModule } from '../notifications/notifications.module.js';
 import { SupportService, TICKET_CATEGORIES } from './support.service.js';
@@ -43,8 +44,8 @@ class UpdateTicketDto extends createZodDto(
 
 class QueueQueryDto extends createZodDto(
   z.object({
+    ...pageFields,
     view: z.enum(['mine', 'unassigned', 'waiting', 'all', 'done']).default('all'),
-    q: z.string().trim().max(80).optional(),
   }),
 ) {}
 
@@ -85,7 +86,7 @@ export class SupportController {
   @Roles('support')
   @Get('admin/support/tickets')
   queue(@CurrentUser() staff: AuthUser, @Query() query: QueueQueryDto) {
-    return this.support.queue(staff, query.view, query.q);
+    return this.support.queue(staff, query);
   }
 
   @Roles('support')

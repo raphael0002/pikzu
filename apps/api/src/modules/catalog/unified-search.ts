@@ -5,6 +5,7 @@ import type { AuthUser } from '../identity/decorators.js';
 import type { SearchQueryDto } from './catalog.dto.js';
 import { FeedService } from './feed.service.js';
 import { HashtagService } from './hashtag.service.js';
+import { isVerifiedSeller } from './listing.presenter.js';
 
 export interface ShopHit {
   handle: string;
@@ -16,6 +17,20 @@ export interface ShopHit {
   liveListings: number;
   following: boolean;
 }
+
+type ShopRow = {
+  id: string;
+  handle: string;
+  display_name: string;
+  avatar_url: string | null;
+  city: string | null;
+  kyc_status: string;
+  type: string;
+  ecom_listing_no: string | null;
+  followers: number;
+  live: number;
+  following: boolean;
+};
 
 /** Escapes LIKE wildcards so "50%" means the text. */
 const likeEscape = (s: string) => s.replace(/[\\%_]/g, (c) => `\\${c}`);
@@ -55,20 +70,8 @@ export class UnifiedSearch {
       s.handle LIKE ${handleLike} OR lower(s.display_name) LIKE ${like}
       OR similarity(s.handle, ${handleTerm}) >= 0.3 OR word_similarity(${term}, lower(s.display_name)) >= 0.45)`;
     const [rows, [count]] = await Promise.all([
-      this.db.$queryRaw<
-        {
-          id: string;
-          handle: string;
-          display_name: string;
-          avatar_url: string | null;
-          city: string | null;
-          kyc_status: string;
-          followers: number;
-          live: number;
-          following: boolean;
-        }[]
-      >`
-        SELECT s.id::text, s.handle, s.display_name, s.avatar_url, s.city, s.kyc_status::text,
+      this.db.$queryRaw<ShopRow[]>`
+        SELECT s.id::text, s.handle, s.display_name, s.avatar_url, s.city, s.kyc_status::text, s.type::text, s.ecom_listing_no,
           (SELECT count(*)::int FROM follows f WHERE f.seller_id = s.id) AS followers,
           (SELECT count(*)::int FROM listings l WHERE l.seller_id = s.id AND l.status = 'active') AS live,
           ${viewerId ? Prisma.sql`EXISTS (SELECT 1 FROM follows f WHERE f.seller_id = s.id AND f.follower_user_id = ${viewerId})` : Prisma.sql`false`} AS following
@@ -82,21 +85,70 @@ export class UnifiedSearch {
         LIMIT ${limit} OFFSET ${offset}`,
       this.db.$queryRaw<{ n: number }[]>`SELECT count(*)::int AS n FROM sellers s WHERE ${where}`,
     ]);
+    return { total: count?.n ?? 0, items: rows.map((r) => this.hit(r)) };
+  }
+
+  /** Live shops selling in [category], most items there first, then followers. */
+  async shopsInCategory(
+    category: string,
+    viewerId: string | undefined,
+    limit: number,
+    offset = 0,
+  ): Promise<{ items: ShopHit[]; total: number }> {
+    const inCategory = Prisma.sql`s.suspended_at IS NULL AND EXISTS (SELECT 1 FROM listings c
+      WHERE c.seller_id = s.id AND c.status = 'active' AND c.category_slug = ${category})`;
+    const [rows, [count]] = await Promise.all([
+      this.db.$queryRaw<ShopRow[]>`
+        SELECT s.id::text, s.handle, s.display_name, s.avatar_url, s.city, s.kyc_status::text, s.type::text, s.ecom_listing_no,
+          (SELECT count(*)::int FROM follows f WHERE f.seller_id = s.id) AS followers,
+          (SELECT count(*)::int FROM listings l WHERE l.seller_id = s.id AND l.status = 'active') AS live,
+          ${viewerId ? Prisma.sql`EXISTS (SELECT 1 FROM follows f WHERE f.seller_id = s.id AND f.follower_user_id = ${viewerId})` : Prisma.sql`false`} AS following
+        FROM sellers s
+        WHERE ${inCategory}
+        ORDER BY (SELECT count(*) FROM listings c WHERE c.seller_id = s.id AND c.status = 'active'
+          AND c.category_slug = ${category}) DESC, followers DESC, s.handle
+        LIMIT ${limit} OFFSET ${offset}`,
+      this.db.$queryRaw<{ n: number }[]>`SELECT count(*)::int AS n FROM sellers s WHERE ${inCategory}`,
+    ]);
+    return { total: count?.n ?? 0, items: rows.map((r) => this.hit(r)) };
+  }
+
+  /**
+   * "Shops to follow": live shops the viewer doesn't follow (and doesn't own), ranked by how
+   * many of their live items sit in the viewer's interest categories, then by followers and
+   * trust. Signed out, or with no interests, that is simply the most popular shops.
+   */
+  async suggestedShops(viewerId: string | undefined, interests: string[], limit: number): Promise<ShopHit[]> {
+    const cats = interests.length ? interests : [''];
+    const rows = await this.db.$queryRaw<ShopRow[]>`
+      SELECT s.id::text, s.handle, s.display_name, s.avatar_url, s.city, s.kyc_status::text, s.type::text, s.ecom_listing_no,
+        (SELECT count(*)::int FROM follows f WHERE f.seller_id = s.id) AS followers,
+        (SELECT count(*)::int FROM listings l WHERE l.seller_id = s.id AND l.status = 'active') AS live,
+        false AS following,
+        (SELECT count(*)::int FROM listings l WHERE l.seller_id = s.id AND l.status = 'active'
+          AND l.category_slug IN (${Prisma.join(cats)})) AS fit
+      FROM sellers s
+      WHERE s.suspended_at IS NULL
+        ${viewerId ? Prisma.sql`AND s.user_id <> ${viewerId} AND NOT EXISTS (SELECT 1 FROM follows f WHERE f.seller_id = s.id AND f.follower_user_id = ${viewerId})` : Prisma.empty}
+        AND EXISTS (SELECT 1 FROM listings l WHERE l.seller_id = s.id AND l.status = 'active')
+      ORDER BY fit DESC, followers DESC, s.trust_score DESC, s.handle
+      LIMIT ${limit}`;
+    return rows.map((r) => this.hit(r));
+  }
+
+  private hit(r: ShopRow): ShopHit {
     return {
-      total: count?.n ?? 0,
-      items: rows.map((r) => ({
-        handle: r.handle,
-        displayName: r.display_name,
-        avatarUrl:
-          r.avatar_url && !r.avatar_url.startsWith('http')
-            ? this.storage.publicUrl(r.avatar_url)
-            : r.avatar_url,
-        city: r.city,
-        verified: r.kyc_status === 'verified',
-        followers: r.followers,
-        liveListings: r.live,
-        following: r.following,
-      })),
+      handle: r.handle,
+      displayName: r.display_name,
+      avatarUrl:
+        r.avatar_url && !r.avatar_url.startsWith('http')
+          ? this.storage.publicUrl(r.avatar_url)
+          : r.avatar_url,
+      city: r.city,
+      verified: isVerifiedSeller({ kycStatus: r.kyc_status, type: r.type, ecomListingNo: r.ecom_listing_no }),
+      followers: r.followers,
+      liveListings: r.live,
+      following: r.following,
     };
   }
 
@@ -106,22 +158,40 @@ export class UnifiedSearch {
     tab: 'top' | 'shops' | 'videos' | 'hashtags',
     limit: number,
     offset: number,
+    filters: Partial<Omit<SearchQueryDto, 'q' | 'limit' | 'offset'>> = {},
   ) {
     const query = q.trim().slice(0, 80);
+    // Browsing a category without words (the category page): its shops and hashtags.
+    if (!query && filters.category && (tab === 'shops' || tab === 'hashtags')) {
+      if (tab === 'hashtags') {
+        const tags = await this.tags.trending(Math.min(limit, 30), filters.category);
+        return { tab, shops: [], videos: [], hashtags: tags, total: tags.length };
+      }
+      const page = await this.shopsInCategory(filters.category, viewer?.id, limit, offset);
+      return { tab, shops: page.items, videos: [], hashtags: [], total: page.total };
+    }
     if (!query) return { tab, shops: [], videos: [], hashtags: [], total: 0 };
+    // A shop's own items are blended into plain searches only: filters and sorts must hold.
+    const narrowed = Object.values(filters).some((v) => v !== undefined && v !== 'relevance');
     const videos = (lim: number, off: number) =>
       this.feeds.searchListings(viewer, {
+        sort: 'relevance',
+        ...filters,
         q: query,
         limit: lim,
         offset: off,
-        sort: 'relevance',
       } as SearchQueryDto);
     if (tab === 'shops') {
       const page = await this.shops(query, viewer?.id, limit, offset);
       return { tab, shops: page.items, videos: [], hashtags: [], total: page.total };
     }
     if (tab === 'videos') {
-      const page = await this.withShopItems(viewer, query, await videos(limit, offset), offset === 0);
+      const page = await this.withShopItems(
+        viewer,
+        query,
+        await videos(limit, offset),
+        offset === 0 && !narrowed,
+      );
       return { tab, shops: [], videos: page.items, hashtags: [], total: page.total };
     }
     if (tab === 'hashtags') {
@@ -134,7 +204,7 @@ export class UnifiedSearch {
       videos(Math.min(limit, 20), 0),
       this.tags.search(query.replace(/^#+/, ''), 6),
     ]);
-    const merged = await this.withShopItems(viewer, query, videoPage, true, shopPage.items);
+    const merged = await this.withShopItems(viewer, query, videoPage, !narrowed, shopPage.items);
     return {
       tab,
       shops: shopPage.items,

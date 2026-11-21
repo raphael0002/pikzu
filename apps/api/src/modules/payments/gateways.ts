@@ -82,12 +82,17 @@ export class PaymentGateways {
     return this.esewa;
   }
 
-  assertEnabled(gateway: Gateway): void {
-    const enabled =
+  /** The gateway has credentials (eSewa always: it falls back to the public UAT merchant). */
+  isConfigured(gateway: Gateway): boolean {
+    return (
       gateway === 'esewa' ||
-      (gateway === 'khalti' && this.khalti) ||
-      (gateway === 'connectips' && this.connectips);
-    if (!enabled) {
+      (gateway === 'khalti' && Boolean(this.khalti)) ||
+      (gateway === 'connectips' && Boolean(this.connectips))
+    );
+  }
+
+  assertEnabled(gateway: Gateway): void {
+    if (!this.isConfigured(gateway)) {
       throw new UnprocessableEntityException({
         message: `${gateway} is not available right now`,
         code: 'GATEWAY_UNAVAILABLE',

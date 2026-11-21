@@ -1,4 +1,5 @@
 import { Module } from '@nestjs/common';
+import { SettingsController } from './settings.controller.js';
 import { CatalogModule } from '../catalog/catalog.module.js';
 import { OrdersModule } from '../orders/orders.module.js';
 import { GatewayHttp, PaymentGateways } from './gateways.js';
@@ -9,7 +10,7 @@ import { RefundService } from './refund.service.js';
 
 @Module({
   imports: [OrdersModule, CatalogModule],
-  controllers: [PaymentsController],
+  controllers: [PaymentsController, SettingsController],
   providers: [GatewayHttp, PaymentGateways, PaymentService, PayoutService, RefundService],
   exports: [PaymentService, PayoutService, RefundService],
 })

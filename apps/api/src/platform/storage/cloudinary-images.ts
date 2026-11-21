@@ -3,7 +3,8 @@ import { Injectable, ServiceUnavailableException, UnprocessableEntityException }
 import { AppConfig } from '../config/config.module.js';
 
 /** Where an image lives: product photos, a person's profile photo, a shop's logo. */
-export const IMAGE_PURPOSES = ['listing', 'avatar', 'shop', 'chat', 'support'] as const;
+/** `banner` is admin-only (sponsor banners; checked in MediaController). */
+export const IMAGE_PURPOSES = ['listing', 'avatar', 'shop', 'chat', 'support', 'banner'] as const;
 export type ImagePurpose = (typeof IMAGE_PURPOSES)[number];
 
 /** Signed-upload parameters for one direct app → Cloudinary upload. */

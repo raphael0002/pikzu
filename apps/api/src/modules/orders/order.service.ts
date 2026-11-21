@@ -1,3 +1,4 @@
+import { SettingsService } from '../../platform/settings/settings.service.js';
 import { createHash } from 'node:crypto';
 import {
   BadRequestException,
@@ -46,6 +47,7 @@ export class OrderService {
     private readonly outbox: Outbox,
     private readonly storage: StorageService,
     private readonly promos: PromoService,
+    private readonly settings: SettingsService,
   ) {}
 
   /** The all-in price shown before any tap. Nothing is added after confirmation. */
@@ -61,8 +63,10 @@ export class OrderService {
     return {
       ...quote,
       courier: deliveryQuote.courier,
+      courierName: deliveryQuote.courierName,
       etaDays: deliveryQuote.etaDays,
       codAvailable:
+        (await this.settings.isOn('payments.cod')) &&
         deliveryQuote.codSupported &&
         listings.every((l) => l.seller.acceptsCod) &&
         isCodEligible({
@@ -82,18 +86,27 @@ export class OrderService {
       });
     }
     const requestHash = createHash('sha256').update(JSON.stringify(dto)).digest('hex');
+    const basisHash = checkoutBasis(dto);
     const replay = await this.db.order.findUnique({
       where: { buyerUserId_idempotencyKey: { buyerUserId: buyer.id, idempotencyKey } },
     });
     if (replay) {
-      if ((replay.feeBreakdown as { requestHash?: string }).requestHash !== requestHash) {
-        throw new UnprocessableEntityException({
-          message: 'Idempotency-Key reused with a different request',
-          code: 'IDEMPOTENCY_MISMATCH',
-        });
+      if ((replay.feeBreakdown as { requestHash?: string }).requestHash === requestHash) {
+        return this.view(replay.id, buyer);
       }
-      return this.view(replay.id, buyer);
+      // Same screen, different choice (e.g. eSewa failed, now Khalti): resume rather than refuse.
+      const resumed = await this.resumeOpenOrder(buyer, dto, basisHash);
+      if (resumed) return this.view(resumed, buyer);
+      throw new UnprocessableEntityException({
+        message: 'Idempotency-Key reused with a different request',
+        code: 'IDEMPOTENCY_MISMATCH',
+      });
     }
+
+    // The buyer's own unpaid order holds these items: resume it, or replace it if they changed
+    // the address, offer, promo or chose cash on delivery. Never block them on their own order.
+    const resumed = await this.resumeOpenOrder(buyer, dto, basisHash);
+    if (resumed) return this.view(resumed, buyer);
 
     const { listings, address, deliveryQuote } = await this.checkoutInputs(
       buyer,
@@ -106,6 +119,7 @@ export class OrderService {
     const quote = priced.quote(deliveryQuote.deliveryFeePaisa);
 
     if (dto.paymentMethod === 'cod') {
+      await this.settings.assertOn('payments.cod');
       const profile = await this.db.buyerProfile.findUnique({ where: { userId: buyer.id } });
       if (!listings.every((l) => l.seller.acceptsCod)) {
         throw new UnprocessableEntityException({
@@ -181,6 +195,7 @@ export class OrderService {
               courier: deliveryQuote.courier,
               zone: deliveryQuote.zoneCode,
               requestHash,
+              basisHash,
             },
             shippingAddressEnc: this.cipher.encryptJson(address, ADDRESS_CONTEXT),
             shippingDistrict: address.district,
@@ -230,6 +245,61 @@ export class OrderService {
     return this.view(orderId, buyer);
   }
 
+  /**
+   * Finds the buyer's open order (not yet paid) that holds any of these items. A cash-on-delivery
+   * order is already placed: say so. An unpaid wallet order for exactly the same checkout is
+   * resumed (switching wallet in place); anything else is cancelled so the new checkout can
+   * reserve the items. A wallet that captures after the cancel is refunded automatically.
+   */
+  private async resumeOpenOrder(
+    buyer: AuthUser,
+    dto: CreateOrderDto,
+    basisHash: string,
+  ): Promise<string | null> {
+    const open = await this.db.order.findFirst({
+      where: {
+        buyerUserId: buyer.id,
+        state: { in: ['CREATED', 'PAYMENT_PENDING'] },
+        items: { some: { listingId: { in: dto.listingIds } } },
+      },
+      orderBy: { createdAt: 'desc' },
+      select: {
+        id: true,
+        number: true,
+        state: true,
+        paymentMethod: true,
+        paymentExpiresAt: true,
+        feeBreakdown: true,
+      },
+    });
+    if (!open) return null;
+    const actor = { type: 'buyer' as const, id: buyer.id };
+    if (open.paymentMethod === 'cod') {
+      throw new ConflictException({
+        message: `You already ordered this item (${open.number}). Find it in Orders.`,
+        code: 'ALREADY_ORDERED',
+      });
+    }
+    if (!open.paymentExpiresAt || open.paymentExpiresAt <= new Date()) {
+      await this.states.apply(open.id, 'PAYMENT_EXPIRED', { type: 'system', id: 'checkout' });
+      return null;
+    }
+    const sameCheckout = (open.feeBreakdown as { basisHash?: string }).basisHash === basisHash;
+    if (sameCheckout && dto.paymentMethod !== 'cod') {
+      // Fresh payment window: they are paying now, not when they first tapped Buy.
+      await this.db.order.update({
+        where: { id: open.id },
+        data: {
+          paymentMethod: dto.paymentMethod,
+          paymentExpiresAt: new Date(Date.now() + PAYMENT_WINDOW_MS),
+        },
+      });
+      return open.id;
+    }
+    await this.states.apply(open.id, 'BUYER_CANCEL', actor, { reason: 'Replaced by a new checkout' });
+    return null;
+  }
+
   async cancel(user: AuthUser, orderId: string, reason: string) {
     const order = await this.findVisible(orderId, user);
     const isSeller = order.seller.userId === user.id;
@@ -247,7 +317,11 @@ export class OrderService {
     return this.view(orderId, user);
   }
 
-  async list(user: AuthUser, role: 'buyer' | 'seller') {
+  /**
+   * Orders: real orders only. Unpaid wallet checkouts (and ones cancelled before any payment)
+   * are not orders yet: they're left out here and offered as "Finish paying" (`unpaid`).
+   */
+  async list(user: AuthUser, role: 'buyer' | 'seller', unpaid = false) {
     let where: Prisma.OrderWhereInput;
     if (role === 'seller') {
       const seller = await this.db.seller.findUnique({ where: { userId: user.id }, select: { id: true } });
@@ -256,6 +330,22 @@ export class OrderService {
     } else {
       where = { buyerUserId: user.id };
     }
+    const neverPaid: Prisma.OrderWhereInput = {
+      paymentMethod: { not: 'cod' },
+      events: { none: { toState: 'PAID_HELD' } },
+    };
+    where = unpaid
+      ? {
+          ...where,
+          ...neverPaid,
+          state: { in: ['CREATED', 'PAYMENT_PENDING'] },
+          // An expired hold is over even before the expiry job cancels it.
+          paymentExpiresAt: { gt: new Date() },
+        }
+      : {
+          ...where,
+          NOT: { ...neverPaid, state: { in: ['CREATED', 'PAYMENT_PENDING', 'CANCELLED'] } },
+        };
     const orders = await this.db.order.findMany({
       where,
       orderBy: { createdAt: 'desc' },
@@ -265,7 +355,7 @@ export class OrderService {
           select: {
             titleSnapshot: true,
             listingId: true,
-            listing: { select: { mediaAsset: { select: { posterKey: true } } } },
+            listing: { select: { images: true, mediaAsset: { select: { posterKey: true } } } },
           },
         },
         seller: { select: { handle: true } },
@@ -283,9 +373,11 @@ export class OrderService {
       title: o.items[0]?.titleSnapshot ?? '',
       // Who the order is with: the shop for a buyer, the buyer's first name for the seller.
       counterpart: role === 'buyer' ? `@${o.seller.handle}` : (o.buyer.name.split(' ')[0] ?? 'Buyer'),
+      // Same thumbnail as the item card: its first photo, else the clip's poster frame.
       poster: (() => {
-        const key = o.items[0]?.listing?.mediaAsset?.posterKey;
-        return key ? this.storage.publicUrl(key) : null;
+        const listing = o.items[0]?.listing;
+        const key = listing?.mediaAsset?.posterKey;
+        return listing?.images[0] ?? (key ? this.storage.publicUrl(key) : null);
       })(),
       releaseAt: o.releaseAt,
       createdAt: o.createdAt,
@@ -296,9 +388,26 @@ export class OrderService {
     const order = await this.findVisible(orderId, viewer);
     const isBuyer = order.buyerUserId === viewer.id;
     const address = this.cipher.decryptJson<AddressView>(order.shippingAddressEnc, ADDRESS_CONTEXT);
+    const [partner, pickupRequest] = await Promise.all([
+      order.courier
+        ? this.db.courier.findUnique({
+            where: { code: order.courier },
+            select: { name: true, trackingUrl: true },
+          })
+        : null,
+      // A manual-courier pickup the seller has asked ops to book (no shipment yet).
+      order.shipment
+        ? null
+        : this.db.auditLog.findFirst({
+            where: { action: 'shipment.pickup_requested', targetType: 'order', targetId: order.id },
+            select: { at: true },
+          }),
+    ]);
     return {
       id: order.id,
       number: order.number,
+      /** Who is looking: the app shows buyer or seller actions (e.g. which cancel). */
+      viewer: isBuyer ? ('buyer' as const) : ('seller' as const),
       state: order.state,
       paymentMethod: order.paymentMethod,
       itemPaisa: order.itemPaisa,
@@ -318,6 +427,12 @@ export class OrderService {
           ? address
           : { district: address.district, municipality: address.municipality },
       courier: order.courier,
+      courierName: partner?.name ?? null,
+      trackingUrl:
+        partner?.trackingUrl && order.shipment?.courierRef
+          ? partner.trackingUrl.replace('{ref}', encodeURIComponent(order.shipment.courierRef))
+          : null,
+      pickupRequestedAt: pickupRequest?.at ?? null,
       shipment: order.shipment,
       dispute: order.dispute,
       claimWindowHours: order.claimWindowHours,
@@ -360,6 +475,7 @@ export class OrderService {
     promoCode: string | undefined,
   ) {
     const base = await this.itemPrices(buyer, listings, offerId);
+    if (promoCode?.trim()) await this.settings.assertOn('promos');
     if (offerId && promoCode?.trim()) {
       throw new UnprocessableEntityException({
         message: "Promo codes can't be combined with an offer",
@@ -430,8 +546,29 @@ export class OrderService {
     });
     if (listings.length !== listingIds.length)
       throw new NotFoundException({ message: 'Listing not found', code: 'LISTING_NOT_FOUND' });
+    // Items held by this buyer's own unpaid order still count as available to them.
+    const heldByMe = new Set(
+      (
+        await this.db.orderItem.findMany({
+          where: {
+            listingId: { in: listingIds },
+            order: {
+              buyerUserId: buyer.id,
+              state: { in: ['CREATED', 'PAYMENT_PENDING'] },
+              paymentMethod: { not: 'cod' },
+            },
+          },
+          select: { listingId: true },
+        })
+      ).map((i) => i.listingId),
+    );
     if (
-      listings.some((l) => l.status !== 'active' || l.moderationStatus !== 'approved' || l.seller.suspendedAt)
+      listings.some(
+        (l) =>
+          !(l.status === 'active' || (l.status === 'reserved' && heldByMe.has(l.id))) ||
+          l.moderationStatus !== 'approved' ||
+          l.seller.suspendedAt,
+      )
     ) {
       throw new ConflictException({
         message: 'One of these items is no longer available',
@@ -477,3 +614,19 @@ export class OrderService {
 }
 
 export type OrderRow = Order;
+
+/** What makes two checkouts "the same" apart from the payment method. */
+export function checkoutBasis(
+  dto: Pick<CreateOrderDto, 'listingIds' | 'addressId' | 'offerId' | 'promoCode'>,
+) {
+  return createHash('sha256')
+    .update(
+      JSON.stringify([
+        [...dto.listingIds].sort(),
+        dto.addressId,
+        dto.offerId ?? null,
+        dto.promoCode?.trim().toUpperCase() || null,
+      ]),
+    )
+    .digest('hex');
+}

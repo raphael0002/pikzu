@@ -45,6 +45,16 @@ class InterestsDto extends createZodDto(
   z.object({ categories: z.array(z.string().min(1).max(60)).max(12) }),
 ) {}
 
+class LimitQuery extends createZodDto(
+  z.object({ limit: z.coerce.number().int().min(1).max(20).default(10) }),
+) {}
+class SponsoredQuery extends createZodDto(
+  z.object({
+    limit: z.coerce.number().int().min(1).max(6).default(3),
+    category: z.string().trim().max(60).optional(),
+  }),
+) {}
+
 @ApiTags('catalog')
 @Controller()
 export class CatalogController {
@@ -104,6 +114,21 @@ export class CatalogController {
   @Patch('sellers/me')
   updateSeller(@CurrentUser() user: AuthUser, @Body() dto: UpdateSellerDto) {
     return this.sellers.update(user, dto);
+  }
+
+  /** "Shops to follow" (by interests when signed in, else popular). Before shops/:handle. */
+  @Public()
+  @Get('shops/suggested')
+  async suggestedShops(@Query() q: LimitQuery, @OptionalUser() viewer?: AuthUser) {
+    const interests = viewer ? (await this.feeds.interests(viewer)).categories : [];
+    return { items: await this.unified.suggestedShops(viewer?.id, interests, q.limit) };
+  }
+
+  /** Boosted listings for native Sponsored tiles in web grids. */
+  @Public()
+  @Get('ads/sponsored')
+  sponsored(@Query() q: SponsoredQuery, @OptionalUser() viewer?: AuthUser) {
+    return this.feeds.sponsoredGrid(viewer, q.limit, q.category);
   }
 
   @Public()
@@ -263,7 +288,8 @@ export class CatalogController {
   @Get('search/all')
   @RouteConfig({ rateLimit: { max: 60, timeWindow: '1 minute' } })
   searchAll(@Query() query: UnifiedSearchQueryDto, @OptionalUser() viewer?: AuthUser) {
-    return this.unified.search(viewer, query.q, query.tab, query.limit, query.offset);
+    const { q, tab, limit, offset, ...filters } = query;
+    return this.unified.search(viewer, q, tab, limit, offset, filters);
   }
 
   @Public()

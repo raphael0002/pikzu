@@ -15,10 +15,11 @@ import { ApiExcludeEndpoint, ApiTags } from '@nestjs/swagger';
 import type { FastifyReply } from 'fastify';
 import { createZodDto } from 'nestjs-zod';
 import { z } from 'zod';
+import { pageQuery, statusOrAll } from '../../platform/http/paging.js';
 import { CurrentUser, Public, Roles, type AuthUser } from '../identity/decorators.js';
 import { PaymentService } from './payment.service.js';
-import { PayoutService } from './payout.service.js';
-import { RefundService } from './refund.service.js';
+import { PAYOUT_STATUSES, PayoutService } from './payout.service.js';
+import { REFUND_STATUSES, RefundService } from './refund.service.js';
 
 /** Where the payer's browser goes after the wallet: the web order page or the Android app. */
 export const returnTo = z.enum(['web', 'app']).default('web');
@@ -46,8 +47,12 @@ class PayoutMethodDto extends createZodDto(
 
 class GatewayRefDto extends createZodDto(z.object({ gatewayRef: z.string().trim().min(3).max(120) })) {}
 class FailureDto extends createZodDto(z.object({ reason: z.string().trim().min(3).max(300) })) {}
+const moneySorts = ['createdAt', 'amountPaisa'] as const;
 class PayoutListQuery extends createZodDto(
-  z.object({ status: z.enum(['pending', 'processing', 'paid', 'failed']).optional() }),
+  pageQuery(moneySorts).extend({ status: statusOrAll(PAYOUT_STATUSES) }),
+) {}
+class RefundListQuery extends createZodDto(
+  pageQuery(moneySorts).extend({ status: statusOrAll(REFUND_STATUSES) }),
 ) {}
 
 @ApiTags('payments')
@@ -138,7 +143,7 @@ export class PaymentsController {
   @Roles('finance')
   @Get('admin/payouts')
   listPayouts(@Query() query: PayoutListQuery) {
-    return this.payouts.list(query.status);
+    return this.payouts.list(query);
   }
 
   @Roles('finance')
@@ -167,8 +172,8 @@ export class PaymentsController {
 
   @Roles('finance', 'support')
   @Get('admin/refunds')
-  listRefunds() {
-    return this.refunds.queue();
+  listRefunds(@Query() query: RefundListQuery) {
+    return this.refunds.list(query);
   }
 
   @Roles('finance')

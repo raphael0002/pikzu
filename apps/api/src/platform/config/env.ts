@@ -56,6 +56,12 @@ export const envSchema = z.object({
   BLIND_INDEX_KEY: z.string().min(32),
 
   RATE_LIMIT_MAX_PER_MINUTE: z.coerce.number().int().positive().default(300),
+  /**
+   * Local development / e2e only: requests from this machine (127.0.0.1, ::1) skip the API and
+   * auth rate limits, so test suites from one loopback address don't trip them. Refused in
+   * production.
+   */
+  RATE_LIMIT_ALLOW_LOCAL: bool.default(false),
 
   // Object storage. `local` = files on disk served by the API (development);
   // `s3` = Cloudflare R2 (or MinIO/any S3 API). Defaults to s3 when credentials are present.
@@ -185,6 +191,9 @@ export function loadEnv(source: NodeJS.ProcessEnv = process.env): Env {
   }
   if (driver === 'local' && data.NODE_ENV === 'production') {
     throw new Error('Local storage is for development only; configure Cloudflare R2 (S3_*) in production');
+  }
+  if (data.NODE_ENV === 'production' && data.RATE_LIMIT_ALLOW_LOCAL) {
+    throw new Error('RATE_LIMIT_ALLOW_LOCAL is for local development only');
   }
   if (data.NODE_ENV === 'production' && data.TRUST_PROXY === true) {
     throw new Error(

@@ -4,7 +4,7 @@ import { CloudinaryImages } from '../../platform/storage/cloudinary-images.js';
 import { PrismaClient } from '@pikzu/db';
 import type { AuthUser } from '../identity/decorators.js';
 import type { CreateSellerDto, UpdateSellerDto } from './catalog.dto.js';
-import { ListingPresenter, trustBadge } from './listing.presenter.js';
+import { isVerifiedSeller, ListingPresenter, trustBadge } from './listing.presenter.js';
 
 const RESERVED_HANDLES = new Set([
   'admin',
@@ -136,7 +136,7 @@ export class SellerService {
       type: seller.type,
       city: seller.city,
       badge: trustBadge(seller.trustScore, seller.completedOrders),
-      verified: seller.kycStatus === 'verified',
+      verified: isVerifiedSeller(seller),
       isPro: seller.isPro,
       completedOrders: seller.completedOrders,
       followers: seller._count.followers,

@@ -5,7 +5,6 @@ import androidx.compose.foundation.background
 import androidx.compose.material.icons.rounded.Verified
 import androidx.compose.material.icons.rounded.PhotoCamera
 import androidx.compose.ui.platform.LocalContext
-import android.widget.Toast
 import com.pikzu.core.designsystem.CropSpec
 import com.pikzu.core.designsystem.rememberPhotoPicker
 import com.pikzu.core.designsystem.BackButton
@@ -77,6 +76,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import kotlinx.coroutines.delay
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.input.ImeAction
@@ -100,8 +100,9 @@ private val SORTS = listOf("relevance" to "Best match", "newest" to "Newest", "p
 private val SIZES = listOf("XS", "S", "M", "L", "XL", "XXL", "Free size")
 private val CONDITIONS = listOf("new", "new_with_tags", "like_new", "good", "fair")
 
-/** Launch is Kathmandu Valley (plan: launch narrow). */
-private val CITIES = listOf("Kathmandu", "Lalitpur", "Bhaktapur")
+/** Same list as the web filters (delivery is Nepal-wide). */
+private val CITIES = listOf("Kathmandu", "Lalitpur", "Bhaktapur", "Pokhara", "Chitwan", "Butwal", "Biratnagar", "Dharan")
+private const val PRICE_MAX = 50_000
 
 // ---- rules --------------------------------------------------------------------------------------
 
@@ -144,7 +145,14 @@ fun SearchScreen(
     val focus = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
     var section by rememberSaveable { mutableStateOf(if (openFilters) FilterSection.All else null) }
-    LaunchedEffect(Unit) { if (initialCategory == null && initialQuery == null && !openFilters) focus.requestFocus() }
+    LaunchedEffect(Unit) {
+        if (initialCategory == null && initialQuery == null && !openFilters) {
+            // Raise the keyboard after the page has slid in: building the page and animating the
+            // IME in the same frames is what dropped frames on open.
+            delay(SEARCH_FOCUS_DELAY_MS)
+            focus.requestFocus()
+        }
+    }
     val categoryName = state.categories.firstOrNull { it.first == state.filters.category }?.second
 
     Column(Modifier.fillMaxSize().statusBarsPadding()) {
@@ -168,17 +176,18 @@ fun SearchScreen(
                     keyboard?.hide()
                     viewModel.searchByPhoto(it)
                 },
-                onError = { Toast.makeText(context, it, Toast.LENGTH_LONG).show() },
+                onError = { com.pikzu.core.designsystem.Toasts.error(it) },
             )
             IconButton(onClick = pickPhoto) { Icon(Icons.Rounded.PhotoCamera, "Search by photo") }
         }
-        Spacer(Modifier.height(12.dp))
+        Spacer(Modifier.height(8.dp))
 
-        if (state.tab == SearchTab.Top || state.tab == SearchTab.Videos) FilterBar(state.filters, categoryName) { section = it }
-        if (state.query.isNotBlank()) {
-            Spacer(Modifier.height(8.dp))
+        // Result types edge to edge, then the filters for item results (web parity).
+        if (state.searched || state.query.isNotBlank()) {
             SearchTabs(state.tab, viewModel::setTab)
+            Spacer(Modifier.height(10.dp))
         }
+        if (state.searched && (state.tab == SearchTab.Top || state.tab == SearchTab.Videos)) FilterBar(state.filters, categoryName) { section = it }
         if (state.loading) {
             LinearWavyProgressIndicator(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 6.dp))
         } else {
@@ -265,7 +274,11 @@ fun SearchScreen(
                         if (state.relaxed) {
                             RelaxedNotice()
                         } else {
-                            MutedText("${state.total} ${if (state.total == 1) "item" else "items"}${categoryName?.let { " in $it" }.orEmpty()}")
+                            val q = state.query.trim()
+                            MutedText(
+                                "Showing ${state.total} ${if (state.total == 1) "result" else "results"}" +
+                                    (if (q.isNotEmpty()) " for “$q”" else categoryName?.let { " in $it" }.orEmpty()),
+                            )
                         }
                     }
                     items(state.results, key = { it.id }) { card ->
@@ -446,6 +459,23 @@ private fun FilterSheet(
                 }
                 if (section == FilterSection.Price || all) {
                     FilterGroup(if (all) "Price (Rs)" else null) {
+                        // Two-handle slider (Rs 0 to 50,000+) kept in step with the exact fields.
+                        val lo = (min.toIntOrNull() ?: 0).coerceIn(0, PRICE_MAX).toFloat()
+                        val hi = (max.toIntOrNull() ?: PRICE_MAX).coerceIn(0, PRICE_MAX).toFloat()
+                        androidx.compose.material3.RangeSlider(
+                            value = lo..maxOf(lo, hi),
+                            onValueChange = { r ->
+                                val a = (r.start / 500).toInt() * 500
+                                val b = (r.endInclusive / 500).toInt() * 500
+                                min = if (a > 0) a.toString() else ""
+                                max = if (b < PRICE_MAX) b.toString() else ""
+                            },
+                            valueRange = 0f..PRICE_MAX.toFloat(),
+                        )
+                        Row {
+                            MutedText(formatNpr(lo.toLong() * 100), Modifier.weight(1f))
+                            MutedText(if (hi >= PRICE_MAX) "${formatNpr(PRICE_MAX * 100L)}+" else formatNpr(hi.toLong() * 100))
+                        }
                         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                             OutlinedTextField(min, { min = it.filter(Char::isDigit).take(7) }, Modifier.weight(1f), label = { Text("Min") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), shape = MaterialTheme.shapes.medium)
                             OutlinedTextField(max, { max = it.filter(Char::isDigit).take(7) }, Modifier.weight(1f), label = { Text("Max") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), shape = MaterialTheme.shapes.medium)
@@ -580,7 +610,8 @@ private fun SearchTabs(selected: SearchTab, onSelect: (SearchTab) -> Unit) {
             }
         }
     }
-    androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
+    // Edge to edge, like the web results tabs.
+    androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth()) {
         if (maxWidth / SearchTab.entries.size >= needed) {
             androidx.compose.material3.PrimaryTabRow(
                 selectedTabIndex = selected.ordinal,
@@ -635,3 +666,5 @@ private fun HashtagRow(tag: com.pikzu.core.network.TrendingTag, onClick: () -> U
     }
 }
 
+/** A little longer than the page's enter motion (~300 ms). */
+private const val SEARCH_FOCUS_DELAY_MS = 320L

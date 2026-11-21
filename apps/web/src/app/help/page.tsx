@@ -2,11 +2,40 @@
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import clsx from 'clsx';
-import { ChevronDown, ImagePlus, LifeBuoy, Loader2, MessageSquarePlus, Search, X } from 'lucide-react';
+import {
+  ChevronDown,
+  CreditCard,
+  ImagePlus,
+  LifeBuoy,
+  Loader2,
+  MessageSquarePlus,
+  Search,
+  ShieldCheck,
+  ShoppingBag,
+  Store,
+  Truck,
+  UserRound,
+  X,
+  type LucideIcon,
+} from 'lucide-react';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
-import { Suspense, useMemo, useState, type FormEvent } from 'react';
-import { Alert, Button, Card } from '@/components/ui';
+import { Fragment, Suspense, useMemo, useState, type FormEvent, type ReactNode } from 'react';
+import {
+  Alert,
+  Button,
+  ButtonLink,
+  Card,
+  Chip,
+  ChipRow,
+  EmptyState,
+  Field,
+  ListRowsSkeleton,
+  SectionHeader,
+  Select,
+  TextArea,
+} from '@/components/ui';
+import { Img } from '@/components/ui/img';
 import { ApiError, api, errorMessage } from '@/lib/api';
 import { uploadImage } from '@/lib/upload';
 
@@ -21,31 +50,82 @@ const CATEGORIES: { key: string; label: string; hint: string }[] = [
   { key: 'other', label: 'Something else', hint: '' },
 ];
 
-const FAQ: [string, string][] = [
-  [
-    'When does the seller get paid?',
-    'After delivery, once you confirm the item or the claim window ends. The money then goes out in the seller’s next payout.',
-  ],
-  [
-    'The item is not what the video showed',
-    'Open the order and tap “Report a problem” before the claim window ends. A short unboxing video settles most claims quickly. If the claim is accepted you get a full refund.',
-  ],
-  [
-    'My order hasn’t arrived',
-    'Open the order to see the courier’s latest update. If it is late, message the seller from the order, or open a ticket below.',
-  ],
-  [
-    'How do offers work?',
-    'If the seller marked the item “Open to offers”, tap Make offer. The seller can accept, counter or decline. Accepted offers are held for 24 hours.',
-  ],
-  [
-    'How do I get verified as a seller?',
-    'In the app: You → Seller hub → Verification. Add your legal name, ID and a photo of your ID. We review within 2 working days.',
-  ],
-  [
-    'Someone asked me to pay outside Pikzu',
-    'Don’t. Payments outside Pikzu are not protected. Report the chat from its menu, and open a Safety ticket here.',
-  ],
+type Topic = 'buying' | 'delivery' | 'payments' | 'selling' | 'safety' | 'account';
+const TOPICS: { key: Topic; label: string; icon: LucideIcon; ticket: string }[] = [
+  { key: 'buying', label: 'Buying', icon: ShoppingBag, ticket: 'order' },
+  { key: 'delivery', label: 'Delivery', icon: Truck, ticket: 'delivery' },
+  { key: 'payments', label: 'Payments', icon: CreditCard, ticket: 'payment' },
+  { key: 'selling', label: 'Selling', icon: Store, ticket: 'listing' },
+  { key: 'safety', label: 'Safety', icon: ShieldCheck, ticket: 'safety' },
+  { key: 'account', label: 'Account', icon: UserRound, ticket: 'account' },
+];
+
+const FAQ: { topic: Topic; q: string; a: string }[] = [
+  {
+    topic: 'buying',
+    q: 'How do offers work?',
+    a: 'If the seller marked the item “Open to offers”, tap Make offer. The seller can accept, counter or decline. Accepted offers are held for 24 hours.',
+  },
+  {
+    topic: 'buying',
+    q: 'Can I buy several items from one shop together?',
+    a: 'Yes. In Make offer, add up to 5 items from the same shop to a bundle and offer one price for all of them.',
+  },
+  {
+    topic: 'buying',
+    q: 'What is Buyer Protection?',
+    a: 'Your money is held by Pikzu, not the seller, until you confirm the item arrived as shown. If it didn’t, report a problem from the order before the claim window ends.',
+  },
+  {
+    topic: 'delivery',
+    q: 'My order hasn’t arrived',
+    a: 'Open the order to see the courier’s latest update. If it is late, message the seller from the order, or open a ticket below.',
+  },
+  {
+    topic: 'delivery',
+    q: 'The item is not what the video showed',
+    a: 'Open the order and tap “Report a problem” before the claim window ends. A short unboxing video settles most claims quickly. If the claim is accepted you get a full refund.',
+  },
+  {
+    topic: 'payments',
+    q: 'How can I pay?',
+    a: 'With eSewa or Khalti, or cash on delivery from shops that accept it. With cash on delivery you pay the courier after checking the item.',
+  },
+  {
+    topic: 'payments',
+    q: 'Why is cash on delivery paused for me?',
+    a: 'Cash on delivery depends on your order history. Pay by wallet for now; it unlocks again as you complete orders. You can see the status under You.',
+  },
+  {
+    topic: 'payments',
+    q: 'When does the seller get paid?',
+    a: 'After delivery, once you confirm the item or the claim window ends. The money then goes out in the seller’s next payout.',
+  },
+  {
+    topic: 'selling',
+    q: 'How do I get verified as a seller?',
+    a: 'In the app: You → Seller hub → Verification. Add your legal name, ID and a photo of your ID. We review within 2 working days.',
+  },
+  {
+    topic: 'selling',
+    q: 'How do boosts work?',
+    a: 'From Seller hub → Promotions, boost an item for 6 hours, 24 hours or 3 days. Pikzu reviews it first; it then shows as Sponsored in the feed and in browse grids.',
+  },
+  {
+    topic: 'safety',
+    q: 'Someone asked me to pay outside Pikzu',
+    a: 'Don’t. Payments outside Pikzu are not protected. Report the chat from its menu, and open a Safety ticket here.',
+  },
+  {
+    topic: 'safety',
+    q: 'Why am I seeing an ad?',
+    a: 'Sponsored items and banners are paid for by shops or partners and reviewed by Pikzu before they run. Tap “Sponsored” on any ad to see who promoted it.',
+  },
+  {
+    topic: 'account',
+    q: 'How do I turn notifications on or off?',
+    a: 'Go to You → Display & preferences → Push notifications. The switch works per device; if your browser blocks notifications, allow them for this site in the address bar.',
+  },
 ];
 
 interface TicketRow {
@@ -61,10 +141,10 @@ interface Ticket extends TicketRow {
   messages: { id: string; fromStaff: boolean; body: string; createdAt: string; attachments?: string[] }[];
 }
 const STATUS: Record<TicketRow['status'], { label: string; tone: string }> = {
-  open: { label: 'With our team', tone: 'bg-accent/15 text-accent' },
-  waiting_on_user: { label: 'Reply needed', tone: 'bg-amber-500/15 text-amber-300' },
-  resolved: { label: 'Resolved', tone: 'bg-emerald-500/15 text-emerald-300' },
-  closed: { label: 'Closed', tone: 'bg-surface text-muted' },
+  open: { label: 'With our team', tone: 'bg-accent text-accent-ink' },
+  waiting_on_user: { label: 'Reply needed', tone: 'bg-progress/12 text-progress' },
+  resolved: { label: 'Resolved', tone: 'bg-protected/12 text-protected' },
+  closed: { label: 'Closed', tone: 'bg-surface-2 text-muted' },
 };
 const when = (iso: string) =>
   new Date(iso).toLocaleString('en-GB', {
@@ -74,116 +154,211 @@ const when = (iso: string) =>
     minute: '2-digit',
   });
 
-/** Help desk: answers first, then a ticket form and the customer's tickets with their threads. */
+/** Marks the searched words inside [text]. */
+function Highlight({ text, words }: { text: string; words: string[] }): ReactNode {
+  if (!words.length) return text;
+  const re = new RegExp(`(${words.map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')})`, 'gi');
+  return text.split(re).map((part, i) =>
+    i % 2 ? (
+      <mark key={i} className="rounded-sm bg-accent/40 text-inherit">
+        {part}
+      </mark>
+    ) : (
+      <Fragment key={i}>{part}</Fragment>
+    ),
+  );
+}
+
+/** Help desk (§6.17): searchable answers grouped by topic, then tickets with their threads. */
 function HelpInner() {
   const params = useSearchParams();
   const [find, setFind] = useState('');
+  const [topic, setTopic] = useState<Topic | null>(null);
   const [open, setOpen] = useState<string | null>(params.get('ticket'));
-  const [composing, setComposing] = useState(false);
+  const [composing, setComposing] = useState<string | null>(null);
   const client = useQueryClient();
 
-  const faq = useMemo(() => {
-    const words = find.toLowerCase().split(/\s+/).filter(Boolean);
-    return FAQ.filter(([q, a]) => words.every((w) => `${q} ${a}`.toLowerCase().includes(w)));
-  }, [find]);
+  const words = useMemo(() => find.toLowerCase().split(/\s+/).filter(Boolean), [find]);
+  const faq = useMemo(
+    () =>
+      FAQ.filter(
+        (f) => (!topic || f.topic === topic) && words.every((w) => `${f.q} ${f.a}`.toLowerCase().includes(w)),
+      ),
+    [words, topic],
+  );
+  const grouped = TOPICS.map((t) => ({ ...t, items: faq.filter((f) => f.topic === t.key) })).filter(
+    (g) => g.items.length,
+  );
   const tickets = useQuery({
     queryKey: ['my-tickets'],
     queryFn: () => api<TicketRow[]>('/support/tickets'),
     retry: false,
   });
   const signedOut = tickets.error instanceof ApiError && tickets.error.status === 401;
+  const ticketFor = topic ? (TOPICS.find((t) => t.key === topic)?.ticket ?? 'order') : 'order';
 
   return (
-    <div className="mx-auto max-w-3xl space-y-6 px-4 py-8">
-      <header className="space-y-3">
-        <div className="flex items-center gap-3">
-          <span className="grid size-12 place-items-center rounded-2xl bg-accent text-accent-ink">
-            <LifeBuoy size={24} aria-hidden />
-          </span>
-          <div>
-            <h1 className="text-2xl font-bold">Help desk</h1>
-            <p className="text-sm text-muted">Answers, and a real person when you need one.</p>
+    <div className="mx-auto w-full max-w-3xl space-y-8 px-4 pb-12 pt-5 sm:px-6 lg:pt-8">
+      <header className="relative animate-rise-in overflow-hidden rounded-card bg-surface p-5 shadow-e1 sm:p-7">
+        <div className="prism absolute inset-0 opacity-25" aria-hidden />
+        <div className="relative space-y-4">
+          <div className="flex items-center gap-3">
+            <span className="cookie flex size-12 shrink-0 items-center justify-center bg-accent text-accent-ink">
+              <LifeBuoy size={22} aria-hidden />
+            </span>
+            <div>
+              <h1 className="text-headline-l">Help desk</h1>
+              <p className="text-body-m text-muted">Answers, and a real person when you need one.</p>
+            </div>
           </div>
+          <label className="flex h-13 items-center gap-2.5 rounded-full bg-surface px-4 shadow-e1 focus-within:ring-2 focus-within:ring-accent">
+            <Search size={19} className="shrink-0 text-muted" aria-hidden />
+            <input
+              type="search"
+              value={find}
+              onChange={(e) => setFind(e.target.value)}
+              placeholder="Search help: refund, delivery, offer…"
+              className="h-full w-full bg-transparent text-body-l outline-none placeholder:text-muted"
+              aria-label="Search help"
+            />
+          </label>
         </div>
-        <label className="flex items-center gap-2 rounded-card bg-surface px-4">
-          <Search size={18} className="text-muted" aria-hidden />
-          <input
-            value={find}
-            onChange={(e) => setFind(e.target.value)}
-            placeholder="Search help: refund, delivery, offer…"
-            className="tap w-full bg-transparent outline-none placeholder:text-muted"
-            aria-label="Search help"
-          />
-        </label>
       </header>
 
-      <section className="space-y-2" aria-labelledby="faq">
-        <h2 id="faq" className="font-semibold">
-          Common questions
-        </h2>
-        {faq.map(([q, a]) => (
-          <details key={q} className="group rounded-card bg-surface p-4">
-            <summary className="flex cursor-pointer list-none items-center justify-between gap-3 font-medium">
-              {q}
-              <ChevronDown size={18} className="shrink-0 transition group-open:rotate-180" aria-hidden />
-            </summary>
-            <p className="mt-2 text-sm leading-relaxed text-muted">{a}</p>
-          </details>
+      <section className="space-y-4" aria-labelledby="faq">
+        <SectionHeader id="faq" title="Common questions" />
+        <ChipRow label="Help topics">
+          <Chip selected={!topic} onClick={() => setTopic(null)}>
+            All
+          </Chip>
+          {TOPICS.map(({ key, label, icon: Icon }) => (
+            <Chip
+              key={key}
+              selected={topic === key}
+              icon={<Icon size={15} aria-hidden />}
+              onClick={() => setTopic(topic === key ? null : key)}
+            >
+              {label}
+            </Chip>
+          ))}
+        </ChipRow>
+        <p className="sr-only" aria-live="polite">
+          {faq.length} {faq.length === 1 ? 'answer' : 'answers'}
+        </p>
+        {grouped.map((g) => (
+          <div key={g.key} className="space-y-2">
+            {!topic && <h3 className="pt-2 text-label uppercase text-muted">{g.label}</h3>}
+            <div className="stagger space-y-2">
+              {g.items.map((f, i) => (
+                <details
+                  key={f.q}
+                  style={{ ['--i' as string]: i }}
+                  className="group rounded-card bg-surface shadow-e1 open:shadow-e2"
+                >
+                  <summary className="flex min-h-14 cursor-pointer list-none items-center justify-between gap-3 px-4 py-3 text-title-s [&::-webkit-details-marker]:hidden">
+                    <span>
+                      <Highlight text={f.q} words={words} />
+                    </span>
+                    <ChevronDown
+                      size={18}
+                      className="shrink-0 text-muted transition-transform duration-300 ease-enter group-open:rotate-180"
+                      aria-hidden
+                    />
+                  </summary>
+                  <p className="px-4 pb-4 text-body-m leading-relaxed text-muted">
+                    <Highlight text={f.a} words={words} />
+                  </p>
+                </details>
+              ))}
+            </div>
+          </div>
         ))}
-        {faq.length === 0 && <p className="text-sm text-muted">No answer matches. Open a ticket below.</p>}
+        {faq.length === 0 && (
+          <EmptyState
+            icon={Search}
+            title="No answer matches"
+            body="Try other words, or ask our team directly."
+            action={
+              !signedOut ? (
+                <Button
+                  onClick={() => setComposing(ticketFor)}
+                  icon={<MessageSquarePlus size={18} aria-hidden />}
+                >
+                  Open a ticket
+                </Button>
+              ) : undefined
+            }
+            compact
+          />
+        )}
       </section>
 
       <section className="space-y-3" aria-labelledby="tickets">
-        <div className="flex items-center justify-between gap-3">
-          <h2 id="tickets" className="font-semibold">
-            Your tickets
-          </h2>
-          {!signedOut && (
-            <Button onClick={() => setComposing((v) => !v)}>
-              <span className="inline-flex items-center gap-2">
-                <MessageSquarePlus size={18} aria-hidden /> New ticket
-              </span>
-            </Button>
-          )}
-        </div>
+        <SectionHeader
+          id="tickets"
+          title="Your tickets"
+          action={
+            !signedOut && (
+              <Button
+                variant={composing ? 'tonal' : 'primary'}
+                icon={<MessageSquarePlus size={18} aria-hidden />}
+                onClick={() => setComposing((v) => (v ? null : ticketFor))}
+              >
+                {composing ? 'Cancel' : 'New ticket'}
+              </Button>
+            )
+          }
+        />
         {signedOut && (
-          <Card>
-            <p className="text-sm">
-              <Link className="underline" href="/sign-in?next=/help">
-                Sign in
-              </Link>{' '}
-              to open a ticket and see replies from our team.
-            </p>
+          <Card className="flex flex-wrap items-center justify-between gap-3">
+            <p className="text-body-m">Sign in to open a ticket and see replies from our team.</p>
+            <ButtonLink href="/sign-in?next=/help">Sign in</ButtonLink>
           </Card>
         )}
         {composing && (
           <NewTicket
+            initialCategory={composing}
             onDone={(id) => {
-              setComposing(false);
+              setComposing(null);
               setOpen(id);
               void client.invalidateQueries({ queryKey: ['my-tickets'] });
             }}
           />
         )}
-        {tickets.data?.length === 0 && !composing && <p className="text-sm text-muted">No tickets yet.</p>}
-        <ul className="space-y-2">
-          {tickets.data?.map((t) => (
-            <li key={t.id} className="rounded-card bg-surface">
+        {tickets.isPending && <ListRowsSkeleton rows={2} />}
+        {tickets.data?.length === 0 && !composing && (
+          <p className="text-body-m text-muted">No tickets yet.</p>
+        )}
+        <ul className="stagger space-y-2">
+          {tickets.data?.map((t, i) => (
+            <li
+              key={t.id}
+              style={{ ['--i' as string]: i }}
+              className="overflow-hidden rounded-card bg-surface shadow-e1"
+            >
               <button
                 type="button"
                 onClick={() => setOpen(open === t.id ? null : t.id)}
                 aria-expanded={open === t.id}
-                className="flex w-full items-center gap-3 p-4 text-left"
+                className="press flex min-h-16 w-full items-center gap-3 p-4 text-left hover:bg-surface-2"
               >
                 <span className="min-w-0 flex-1">
-                  <span className="block truncate font-medium">{t.subject}</span>
-                  <span className="block text-xs text-muted">
+                  <span className="block truncate text-title-s">{t.subject}</span>
+                  <span className="block text-body-s text-muted tabular-nums">
                     #{t.number} · updated {when(t.lastMessageAt)}
                   </span>
                 </span>
-                <span className={clsx('shrink-0 rounded-full px-3 py-1 text-xs', STATUS[t.status].tone)}>
+                <span className={clsx('shrink-0 rounded-full px-3 py-1 text-label', STATUS[t.status].tone)}>
                   {STATUS[t.status].label}
                 </span>
+                <ChevronDown
+                  size={18}
+                  className={clsx(
+                    'shrink-0 text-muted transition-transform duration-300 ease-enter',
+                    open === t.id && 'rotate-180',
+                  )}
+                  aria-hidden
+                />
               </button>
               {open === t.id && <Thread id={t.id} />}
             </li>
@@ -191,17 +366,17 @@ function HelpInner() {
         </ul>
       </section>
 
-      <p className="text-xs text-muted">
+      <p className="text-body-s text-muted">
         Formal complaints are answered within 15 days, as the E-commerce Act requires. See the{' '}
-        <Link className="underline" href="/about">
+        <Link className="underline hover:text-text" href="/about">
           company details
         </Link>
         ,{' '}
-        <Link className="underline" href="/terms">
+        <Link className="underline hover:text-text" href="/terms">
           terms
         </Link>{' '}
         and{' '}
-        <Link className="underline" href="/privacy">
+        <Link className="underline hover:text-text" href="/privacy">
           privacy policy
         </Link>
         .
@@ -246,28 +421,34 @@ function AttachPhotos({ photos }: { photos: ReturnType<typeof usePhotos> }) {
       {count > 0 && (
         <ul className="flex flex-wrap gap-2">
           {photos.urls.map((url) => (
-            <li key={url} className="relative">
-              <img src={url} alt="Attached photo" className="size-20 rounded-xl object-cover" />
+            <li key={url} className="relative animate-scale-in">
+              <Img
+                src={url}
+                alt="Attached photo"
+                width={80}
+                height={80}
+                className="size-20 rounded-photo object-cover"
+              />
               <button
                 type="button"
                 onClick={() => photos.remove(url)}
                 aria-label="Remove photo"
-                className="absolute right-1 top-1 grid size-6 place-items-center rounded-full bg-black/60 text-white"
+                className="press absolute right-1 top-1 grid size-7 place-items-center rounded-full bg-black/60 text-white"
               >
-                <X className="size-4" />
+                <X size={15} aria-hidden />
               </button>
             </li>
           ))}
           {Array.from({ length: photos.uploading }, (_, i) => (
-            <li key={`up-${i}`} className="grid size-20 place-items-center rounded-xl bg-bg">
-              <Loader2 className="size-5 animate-spin text-muted" aria-label="Uploading" />
+            <li key={`up-${i}`} className="skeleton grid size-20 place-items-center rounded-photo">
+              <Loader2 size={20} className="animate-spin text-muted" aria-label="Uploading" />
             </li>
           ))}
         </ul>
       )}
       {count < MAX_PHOTOS && (
-        <label className="tap inline-flex cursor-pointer items-center gap-2 rounded-full border border-border px-4 text-sm font-medium hover:bg-bg">
-          <ImagePlus className="size-4" />
+        <label className="press inline-flex h-11 cursor-pointer items-center gap-2 rounded-full bg-surface-2 px-4 text-title-s hover:bg-surface-3 focus-within:ring-2 focus-within:ring-accent">
+          <ImagePlus size={17} aria-hidden />
           {count === 0 ? 'Add photos' : 'Add another photo'}
           <input
             type="file"
@@ -281,16 +462,19 @@ function AttachPhotos({ photos }: { photos: ReturnType<typeof usePhotos> }) {
           />
         </label>
       )}
-      <p className="text-xs text-muted">Screenshots or photos help us sort it faster. Up to {MAX_PHOTOS}.</p>
+      <p className="text-body-s text-muted">
+        Screenshots or photos help us sort it faster. Up to {MAX_PHOTOS}.
+      </p>
       {photos.problem && <Alert tone="error">{photos.problem}</Alert>}
     </div>
   );
 }
 
-function NewTicket({ onDone }: { onDone: (id: string) => void }) {
-  const [category, setCategory] = useState('order');
+function NewTicket({ onDone, initialCategory }: { onDone: (id: string) => void; initialCategory: string }) {
+  const [category, setCategory] = useState(initialCategory);
   const photos = usePhotos();
   const create = useMutation({
+    meta: { inlineError: true },
     mutationFn: (body: Record<string, unknown>) =>
       api<{ id: string }>('/support/tickets', { method: 'POST', json: body }),
     onSuccess: (t) => onDone(t.id),
@@ -306,49 +490,30 @@ function NewTicket({ onDone }: { onDone: (id: string) => void }) {
     });
   };
   return (
-    <Card>
+    <Card className="animate-rise-in">
       <form onSubmit={submit} className="space-y-4">
-        <label className="block space-y-1">
-          <span className="text-sm font-medium">What is it about?</span>
-          <select
-            value={category}
-            onChange={(e) => setCategory(e.target.value)}
-            className="tap w-full rounded-card border border-border bg-bg px-3 outline-none focus:border-accent"
-          >
-            {CATEGORIES.map((c) => (
-              <option key={c.key} value={c.key}>
-                {c.label}
-                {c.hint ? ` (${c.hint})` : ''}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label className="block space-y-1">
-          <span className="text-sm font-medium">Subject</span>
-          <input
-            name="subject"
-            required
-            minLength={3}
-            maxLength={120}
-            className="tap w-full rounded-card border border-border bg-bg px-3 outline-none focus:border-accent"
-          />
-        </label>
-        <label className="block space-y-1">
-          <span className="text-sm font-medium">Tell us what happened</span>
-          <textarea
-            name="body"
-            required
-            minLength={2}
-            maxLength={4000}
-            rows={5}
-            placeholder="Order number, what you expected, what happened instead…"
-            className="w-full rounded-card border border-border bg-bg p-3 outline-none focus:border-accent"
-          />
-        </label>
+        <Select label="What is it about?" value={category} onChange={(e) => setCategory(e.target.value)}>
+          {CATEGORIES.map((c) => (
+            <option key={c.key} value={c.key}>
+              {c.label}
+              {c.hint ? ` (${c.hint})` : ''}
+            </option>
+          ))}
+        </Select>
+        <Field label="Subject" name="subject" required minLength={3} maxLength={120} />
+        <TextArea
+          label="Tell us what happened"
+          name="body"
+          required
+          minLength={2}
+          maxLength={4000}
+          rows={5}
+          placeholder="Order number, what you expected, what happened instead…"
+        />
         <AttachPhotos photos={photos} />
         {create.isError && <Alert tone="error">{errorMessage(create.error)}</Alert>}
-        <Button type="submit" disabled={create.isPending || photos.uploading > 0}>
-          {create.isPending ? 'Sending…' : 'Send to our team'}
+        <Button type="submit" loading={create.isPending} disabled={photos.uploading > 0}>
+          Send to our team
         </Button>
       </form>
     </Card>
@@ -365,6 +530,7 @@ function Thread({ id }: { id: string }) {
     refetchInterval: 30_000,
   });
   const reply = useMutation({
+    meta: { inlineError: true },
     mutationFn: () =>
       api<Ticket>(`/support/tickets/${id}/messages`, {
         method: 'POST',
@@ -378,6 +544,7 @@ function Thread({ id }: { id: string }) {
     },
   });
   const close = useMutation({
+    meta: { inlineError: true },
     mutationFn: () => api<Ticket>(`/support/tickets/${id}/close`, { method: 'POST' }),
     onSuccess: (t) => {
       client.setQueryData(['my-ticket', id], t);
@@ -385,7 +552,12 @@ function Thread({ id }: { id: string }) {
     },
   });
   const t = ticket.data;
-  if (!t) return <p className="px-4 pb-4 text-sm text-muted">Loading…</p>;
+  if (!t)
+    return (
+      <div className="border-t border-border p-4">
+        <ListRowsSkeleton rows={2} />
+      </div>
+    );
   return (
     <div className="space-y-3 border-t border-border p-4">
       <ol className="space-y-2">
@@ -393,11 +565,11 @@ function Thread({ id }: { id: string }) {
           <li
             key={m.id}
             className={clsx(
-              'max-w-[85%] rounded-2xl px-4 py-2 text-sm',
-              m.fromStaff ? 'bg-bg' : 'ml-auto bg-[#5B4BD6] text-white',
+              'max-w-[85%] animate-fade-in rounded-[20px] px-4 py-2.5 text-body-m',
+              m.fromStaff ? 'rounded-bl-md bg-surface-2' : 'ml-auto rounded-br-md bg-chat-own text-white',
             )}
           >
-            <p className="mb-0.5 text-xs opacity-70">
+            <p className="mb-0.5 text-label opacity-70">
               {m.fromStaff ? 'Pikzu Support' : 'You'} · {when(m.createdAt)}
             </p>
             <p className="whitespace-pre-wrap">{m.body}</p>
@@ -405,7 +577,13 @@ function Thread({ id }: { id: string }) {
               <div className="mt-2 flex flex-wrap gap-2">
                 {m.attachments.map((url) => (
                   <a key={url} href={url} target="_blank" rel="noreferrer noopener">
-                    <img src={url} alt="Attached photo" className="size-24 rounded-xl object-cover" />
+                    <Img
+                      src={url}
+                      alt="Attached photo"
+                      width={96}
+                      height={96}
+                      className="size-24 rounded-photo object-cover"
+                    />
                   </a>
                 ))}
               </div>
@@ -415,18 +593,18 @@ function Thread({ id }: { id: string }) {
       </ol>
       {t.status !== 'closed' ? (
         <form
-          className="space-y-2"
+          className="space-y-3"
           onSubmit={(e) => {
             e.preventDefault();
             if (body.trim().length >= 2) reply.mutate();
           }}
         >
-          <textarea
+          <TextArea
+            label="Reply"
             value={body}
             onChange={(e) => setBody(e.target.value.slice(0, 4000))}
             rows={3}
             placeholder="Write a reply"
-            className="w-full rounded-card border border-border bg-bg p-3 text-sm outline-none focus:border-accent"
           />
           <AttachPhotos photos={photos} />
           {(reply.isError || close.isError) && (
@@ -435,22 +613,18 @@ function Thread({ id }: { id: string }) {
           <div className="flex flex-wrap gap-2">
             <Button
               type="submit"
-              disabled={reply.isPending || photos.uploading > 0 || body.trim().length < 2}
+              loading={reply.isPending}
+              disabled={photos.uploading > 0 || body.trim().length < 2}
             >
               Send reply
             </Button>
-            <Button
-              type="button"
-              variant="secondary"
-              disabled={close.isPending}
-              onClick={() => close.mutate()}
-            >
+            <Button type="button" variant="tonal" loading={close.isPending} onClick={() => close.mutate()}>
               Close ticket
             </Button>
           </div>
         </form>
       ) : (
-        <p className="text-sm text-muted">This ticket is closed. Open a new one if you need more help.</p>
+        <p className="text-body-m text-muted">This ticket is closed. Open a new one if you need more help.</p>
       )}
     </div>
   );

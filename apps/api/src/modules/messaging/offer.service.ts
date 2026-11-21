@@ -1,3 +1,4 @@
+import { SettingsService } from '../../platform/settings/settings.service.js';
 import {
   ConflictException,
   ForbiddenException,
@@ -21,6 +22,7 @@ export class OfferService {
   constructor(
     private readonly db: PrismaClient,
     private readonly conversations: ConversationService,
+    private readonly settings: SettingsService,
   ) {}
 
   async create(
@@ -28,6 +30,7 @@ export class OfferService {
     conversationId: string,
     input: { listingIds: string[]; amountPaisa: number },
   ) {
+    await this.settings.assertOn('offers');
     const conversation = await this.conversations.participant(buyer, conversationId);
     if (conversation.buyerUserId !== buyer.id)
       throw new ForbiddenException({ message: 'Only buyers make offers', code: 'NOT_BUYER' });

@@ -18,11 +18,6 @@ enum PaymentMethodType {
   cod
 }
 
-enum CourierCode {
-  ncm
-  pathao
-}
-
 enum ActorType {
   buyer
   seller
@@ -76,7 +71,7 @@ model Order {
   shippingAddressEnc   String            @map("shipping_address_enc")
   shippingDistrict     String            @map("shipping_district")
   shippingMunicipality String            @map("shipping_municipality")
-  courier              CourierCode?
+  courier              String?
   claimWindowHours     Int               @map("claim_window_hours")
   offerId              String?           @map("offer_id") @db.Uuid
   paymentExpiresAt     DateTime?         @map("payment_expires_at") @db.Timestamptz

@@ -550,6 +550,8 @@ class PikzuApi(
 
     suspend fun addAddress(address: NewAddress): Address = call(HttpMethod.Post, "addresses", encode(address)).body()
 
+    suspend fun updateAddress(id: String, address: NewAddress): Address = call(HttpMethod.Patch, "addresses/$id", encode(address)).body()
+
     suspend fun quote(listingId: String, addressId: String, promoCode: String? = null): Quote =
         call(HttpMethod.Post, "orders/quote", orderJson(listingId, addressId, promoCode)).body()
 
@@ -581,6 +583,14 @@ class PikzuApi(
 
     suspend fun order(id: String): OrderView = call(HttpMethod.Get, "orders/$id").body()
 
+    /** Wallet checkouts left unpaid (not orders yet): offered as "Finish paying". */
+    suspend fun unpaidOrders(): List<OrderSummary> = call(HttpMethod.Get, "orders/unpaid").body()
+
+    /** Buyer or seller cancel, as the order state allows (refunds follow automatically). */
+    suspend fun cancelOrder(id: String, reason: String) {
+        call(HttpMethod.Post, "orders/$id/cancel", jsonOf("reason" to reason))
+    }
+
     suspend fun confirmReceipt(id: String) {
         call(HttpMethod.Post, "orders/$id/confirm-receipt")
     }
@@ -603,6 +613,14 @@ class PikzuApi(
 
     suspend fun bannerClick(id: String) {
         call(HttpMethod.Post, "banners/$id/click")
+    }
+
+    suspend fun announcements(): List<Announcement> =
+        call(HttpMethod.Get, "announcements") { parameter("platform", "android") }.body()
+
+    /** type: view | click | dismiss (deduped per viewer on the server). */
+    suspend fun announcementEvent(id: String, type: String) {
+        call(HttpMethod.Post, "announcements/$id/events", jsonOf("type" to type))
     }
 
     /** Deals: sales ending within 3 days, soonest first. */

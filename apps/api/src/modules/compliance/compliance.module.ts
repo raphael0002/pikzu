@@ -11,15 +11,17 @@ import {
   Param,
   ParseUUIDPipe,
   Post,
+  Query,
   Res,
 } from '@nestjs/common';
 import { ApiTags } from '@nestjs/swagger';
 import { DEFAULT_FEE_POLICY } from '@pikzu/contracts';
-import { PrismaClient } from '@pikzu/db';
+import { GrievanceStatus, PrismaClient, type Prisma } from '@pikzu/db';
 import type { FastifyReply } from 'fastify';
 import { createZodDto } from 'nestjs-zod';
 import { z } from 'zod';
 import { AuditService } from '../../platform/audit/audit.service.js';
+import { ilike, pageQuery, sortBy, statusOrAll, tally } from '../../platform/http/paging.js';
 import { AppConfig } from '../../platform/config/config.module.js';
 import { CurrentUser, Public, Roles, type AuthUser } from '../identity/decorators.js';
 import { NotificationService } from '../notifications/notification.service.js';
@@ -35,6 +37,10 @@ class GrievanceDto extends createZodDto(
     description: z.string().trim().min(10).max(2000),
     orderId: z.uuid().optional(),
   }),
+) {}
+const GRIEVANCE_STATUSES = Object.values(GrievanceStatus);
+class GrievanceListQuery extends createZodDto(
+  pageQuery(['createdAt', 'dueAt'] as const).extend({ status: statusOrAll(GRIEVANCE_STATUSES) }),
 ) {}
 class GrievanceResponseDto extends createZodDto(z.object({ response: z.string().trim().min(5).max(2000) })) {}
 
@@ -83,14 +89,39 @@ export class GrievanceService {
     });
   }
 
-  async queue() {
-    const rows = await this.db.grievance.findMany({
-      where: { status: 'open' },
-      orderBy: { dueAt: 'asc' },
-      take: 200,
-    });
+  /** Default: open grievances, nearest due first. `q` matches the category, description or order id. */
+  async queue(q: GrievanceListQuery) {
+    const term = q.q?.trim();
+    const isUuid = !!term && z.uuid().safeParse(term).success;
+    const base: Prisma.GrievanceWhereInput = term
+      ? {
+          OR: [
+            { category: ilike(term) },
+            { description: ilike(term) },
+            ...(isUuid ? [{ orderId: term }, { id: term }] : []),
+          ],
+        }
+      : {};
+    const where: Prisma.GrievanceWhereInput = {
+      ...base,
+      ...(q.status === 'all' ? {} : { status: q.status ?? 'open' }),
+    };
+    const [rows, total, groups] = await Promise.all([
+      this.db.grievance.findMany({
+        where,
+        orderBy: q.sort ? [sortBy(q.sort, q.dir), { id: q.dir }] : [{ dueAt: 'asc' }, { id: 'asc' }],
+        take: q.limit,
+        skip: q.offset,
+      }),
+      this.db.grievance.count({ where }),
+      this.db.grievance.groupBy({ by: ['status'], where: base, _count: true }),
+    ]);
     const now = Date.now();
-    return rows.map((g) => ({ ...g, overdue: g.dueAt.getTime() < now }));
+    return {
+      total,
+      items: rows.map((g) => ({ ...g, overdue: g.status === 'open' && g.dueAt.getTime() < now })),
+      counts: tally(groups, 'status', GRIEVANCE_STATUSES),
+    };
   }
 
   async respond(staff: AuthUser, id: string, response: string, ip?: string) {
@@ -186,8 +217,8 @@ export class ComplianceController {
 
   @Roles('support')
   @Get('admin/grievances')
-  grievanceQueue() {
-    return this.grievances.queue();
+  grievanceQueue(@Query() query: GrievanceListQuery) {
+    return this.grievances.queue(query);
   }
 
   @Roles('support')

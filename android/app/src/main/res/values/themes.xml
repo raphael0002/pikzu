@@ -15,7 +15,7 @@
         <item name="postSplashScreenTheme">@style/Theme.Pikzu</item>
     </style>
 
-    <color name="pikzu_splash_bg">#0C0B10</color>
+    <color name="pikzu_splash_bg">#0B0B0D</color>
 
     <color name="pikzu_bg">#F6F5F2</color>
     <color name="pikzu_accent">#FFC929</color>

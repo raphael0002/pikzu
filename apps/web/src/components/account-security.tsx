@@ -4,7 +4,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useRouter } from 'next/navigation';
 import { useState, type FormEvent } from 'react';
 import { PasswordInput } from '@/components/auth-fields';
-import { Alert, Button, Card } from '@/components/ui';
+import { Alert, Button, Card, Field } from '@/components/ui';
 import { api, errorMessage } from '@/lib/api';
 
 /** Change password, sign out other devices, delete account (30-day grace). */
@@ -13,6 +13,7 @@ export function AccountSecurity({ hasPassword }: { hasPassword: boolean }) {
   const [open, setOpen] = useState<'password' | 'delete' | null>(null);
   const [notice, setNotice] = useState<string>();
   const change = useMutation({
+    meta: { inlineError: true },
     mutationFn: (body: { currentPassword: string; newPassword: string }) =>
       api('/auth/change-password', { method: 'POST', json: { ...body, revokeOtherSessions: true } }),
     onSuccess: () => {
@@ -21,10 +22,12 @@ export function AccountSecurity({ hasPassword }: { hasPassword: boolean }) {
     },
   });
   const others = useMutation({
+    meta: { inlineError: true },
     mutationFn: () => api('/auth/revoke-other-sessions', { method: 'POST', json: {} }),
     onSuccess: () => setNotice('Signed out of your other devices.'),
   });
   const del = useMutation({
+    meta: { inlineError: true },
     mutationFn: (body: { password?: string; confirm: string }) =>
       api('/me/delete', { method: 'POST', json: body }),
     onSuccess: () => {
@@ -47,7 +50,7 @@ export function AccountSecurity({ hasPassword }: { hasPassword: boolean }) {
   };
   return (
     <Card className="space-y-3">
-      <h2 className="font-semibold">Account & security</h2>
+      <h2 className="text-title-l">Account & security</h2>
       {notice && <Alert tone="success">{notice}</Alert>}
       <div className="flex flex-wrap gap-2">
         {hasPassword && (
@@ -81,7 +84,7 @@ export function AccountSecurity({ hasPassword }: { hasPassword: boolean }) {
         </form>
       )}
       {open === 'delete' && (
-        <form onSubmit={onDelete} className="space-y-3 border-t border-border pt-3 text-sm">
+        <form onSubmit={onDelete} className="space-y-3 border-t border-border pt-3 text-body-m">
           <p>You will be signed out everywhere and your shop’s items are hidden right away.</p>
           <p>You have 30 days to change your mind: sign in and choose Reactivate.</p>
           <p className="text-muted">
@@ -91,15 +94,13 @@ export function AccountSecurity({ hasPassword }: { hasPassword: boolean }) {
           {hasPassword && (
             <PasswordInput label="Your password" name="password" autoComplete="current-password" required />
           )}
-          <label className="block space-y-1">
-            <span className="font-medium">Type DELETE to confirm</span>
-            <input
-              name="confirm"
-              required
-              pattern="[Dd][Ee][Ll][Ee][Tt][Ee]"
-              className="tap w-full rounded-card border border-border bg-surface px-3"
-            />
-          </label>
+          <Field
+            label="Type DELETE to confirm"
+            name="confirm"
+            required
+            pattern="[Dd][Ee][Ll][Ee][Tt][Ee]"
+            autoComplete="off"
+          />
           {del.isError && <Alert tone="error">{errorMessage(del.error)}</Alert>}
           <Button type="submit" variant="danger" disabled={del.isPending}>
             Delete my account
@@ -114,13 +115,14 @@ export function AccountSecurity({ hasPassword }: { hasPassword: boolean }) {
 export function ReactivateBanner({ scheduledFor }: { scheduledFor: string }) {
   const client = useQueryClient();
   const reactivate = useMutation({
+    meta: { inlineError: true },
     mutationFn: () => api('/me/reactivate', { method: 'POST', json: {} }),
     onSuccess: () => void client.invalidateQueries(),
   });
   return (
     <Card className="space-y-3">
-      <h2 className="text-lg font-semibold">Welcome back</h2>
-      <p className="text-sm">
+      <h2 className="text-title-l">Welcome back</h2>
+      <p className="text-body-m">
         Your account is scheduled to be deleted on{' '}
         {new Date(scheduledFor).toLocaleDateString('en-GB', {
           day: 'numeric',

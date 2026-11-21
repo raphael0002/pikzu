@@ -95,6 +95,40 @@ model Banner {
   @@map("banners")
 }
 
+/// Scheduled popup shown over web and the app: notices, promos, deals, celebrations, updates.
+model Announcement {
+  id               String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  /// notice | promo | deal | celebration | update
+  kind             String    @default("notice")
+  title            String?   @db.VarChar(80)
+  body             String?   @db.VarChar(280)
+  imageUrl         String?   @map("image_url")
+  ctaLabel         String?   @map("cta_label") @db.VarChar(24)
+  /// Where the CTA goes: "#tag", "category:<slug>", "@handle", "/path" or an https URL.
+  linkUrl          String?   @map("link_url")
+  /// accent | violet | sky | pink | green | dark
+  theme            String    @default("accent")
+  platforms        String[]  @default(["web", "android"])
+  startsAt         DateTime? @map("starts_at") @db.Timestamptz
+  endsAt           DateTime? @map("ends_at") @db.Timestamptz
+  active           Boolean   @default(true)
+  priority         Int       @default(0)
+  /// 0 = stays until closed, else 3..60.
+  autoCloseSeconds Int       @default(10) @map("auto_close_seconds")
+  /// once | session | daily | always
+  frequency        String    @default("once")
+  dismissible      Boolean   @default(true)
+  impressions      Int       @default(0)
+  clicks           Int       @default(0)
+  dismissals       Int       @default(0)
+  createdBy        String?   @map("created_by")
+  createdAt        DateTime  @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt        DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz
+
+  @@index([active, priority(sort: Desc)])
+  @@map("announcements")
+}
+
 enum TicketStatus {
   open
   waiting_on_user

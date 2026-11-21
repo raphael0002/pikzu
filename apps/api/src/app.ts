@@ -12,6 +12,7 @@ import { registerLocalStorageRoutes, registerS3MediaRoute } from './platform/sto
 import { LocalStorageService, S3StorageService, StorageService } from './platform/storage/storage.service.js';
 
 export const API_PREFIX = 'v1';
+const LOOPBACK = new Set(['127.0.0.1', '::1', '::ffff:127.0.0.1']);
 const UNMETERED = new Set(['/healthz', '/readyz']);
 
 /**
@@ -35,7 +36,8 @@ export async function configureApp(app: NestFastifyApplication): Promise<void> {
     timeWindow: '1 minute',
     redis: app.get(Redis),
     nameSpace: 'rl:',
-    allowList: (request) => UNMETERED.has(request.url),
+    allowList: (request) =>
+      UNMETERED.has(request.url) || (env.RATE_LIMIT_ALLOW_LOCAL && LOOPBACK.has(request.ip)),
   });
 
   const fastify = app.getHttpAdapter().getInstance();

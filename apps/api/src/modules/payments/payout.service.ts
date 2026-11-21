@@ -1,6 +1,7 @@
 import { ConflictException, Injectable, Logger, NotFoundException } from '@nestjs/common';
-import { PrismaClient, type PayoutMethod } from '@pikzu/db';
+import { PayoutStatus, PrismaClient, type PayoutMethod, type Prisma } from '@pikzu/db';
 import { AuditService } from '../../platform/audit/audit.service.js';
+import { sortBy, tally, type PageInput } from '../../platform/http/paging.js';
 import { FieldCipher } from '../../platform/crypto/field-cipher.js';
 import { SellerService } from '../catalog/seller.service.js';
 import type { AuthUser } from '../identity/decorators.js';
@@ -18,6 +19,7 @@ export interface PayoutDetails {
 const WALLET_DAILY_CAP_PAISA = 5_000_000;
 const MIN_PAYOUT_PAISA = 10_000;
 const DETAILS_CONTEXT = 'sellers.payout_details';
+export const PAYOUT_STATUSES = Object.values(PayoutStatus);
 
 const PAYOUT_CHANGE_HOLD_MS = 24 * 3_600_000;
 
@@ -222,13 +224,38 @@ export class PayoutService {
     return Math.max(0, Number((row.balance ?? 0n) - (row.held ?? 0n) - (row.pending ?? 0n)));
   }
 
-  async list(status?: 'pending' | 'processing' | 'paid' | 'failed') {
-    const payouts = await this.db.payout.findMany({
-      where: status ? { status } : {},
-      orderBy: [{ status: 'asc' }, { batchDate: 'asc' }],
-      take: 200,
-    });
-    return payouts.map((p) => ({
+  /** Every payout by default (pending first). `q` matches the shop handle/name or the gateway reference. */
+  async list(q: PageInput<'createdAt' | 'amountPaisa'> & { status?: PayoutStatus | 'all' | undefined }) {
+    const term = q.q?.trim();
+    let base: Prisma.PayoutWhereInput = {};
+    if (term) {
+      const sellers = await this.db.seller.findMany({
+        where: {
+          OR: [
+            { handle: { contains: term.replace(/^@/, '').toLowerCase() } },
+            { displayName: { contains: term, mode: 'insensitive' } },
+          ],
+        },
+        select: { id: true },
+        take: 200,
+      });
+      base = { OR: [{ payeeId: { in: sellers.map((s) => s.id) } }, { gatewayRef: term }] };
+    }
+    const where: Prisma.PayoutWhereInput =
+      q.status && q.status !== 'all' ? { ...base, status: q.status } : base;
+    const [payouts, total, groups] = await Promise.all([
+      this.db.payout.findMany({
+        where,
+        orderBy: q.sort
+          ? [sortBy(q.sort, q.dir), { id: q.dir }]
+          : [{ status: 'asc' }, { batchDate: 'asc' }, { id: 'asc' }],
+        take: q.limit,
+        skip: q.offset,
+      }),
+      this.db.payout.count({ where }),
+      this.db.payout.groupBy({ by: ['status'], where: base, _count: true }),
+    ]);
+    const items = payouts.map((p) => ({
       id: p.id,
       payeeType: p.payeeType,
       payeeId: p.payeeId,
@@ -240,6 +267,7 @@ export class PayoutService {
       gatewayRef: p.gatewayRef,
       paidAt: p.paidAt,
     }));
+    return { total, items, counts: tally(groups, 'status', PAYOUT_STATUSES) };
   }
 
   /** Finance confirms the bank/wallet transfer went through; the ledger moves now. */

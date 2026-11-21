@@ -1,6 +1,7 @@
 import { ConflictException, Injectable, NotFoundException } from '@nestjs/common';
-import { PrismaClient, type Prisma, type TxClient } from '@pikzu/db';
+import { ModerationStatus, PrismaClient, type Prisma, type TxClient } from '@pikzu/db';
 import { AuditService } from '../../platform/audit/audit.service.js';
+import { ilike, tally, type PageInput } from '../../platform/http/paging.js';
 import { Outbox } from '../../platform/outbox/outbox.js';
 import { StorageService } from '../../platform/storage/storage.service.js';
 import type { AuthUser } from '../identity/decorators.js';
@@ -24,6 +25,7 @@ export interface ModerationVerdict {
 const NEW_SELLER_ORDER_THRESHOLD = 3;
 
 export const MODERATION_DECIDED = 'listing.moderation_decided';
+export const MODERATION_STATUSES = Object.values(ModerationStatus);
 
 @Injectable()
 export class ModerationService {
@@ -73,12 +75,48 @@ export class ModerationService {
     else await tx.moderationCase.create({ data: { listingId, ...data } });
   }
 
-  async queue(status?: 'pending' | 'flagged') {
+  /**
+   * Admin list: default is the open queue (pending + flagged); `status` picks one status or `all`
+   * (decided cases included). `q` matches the listing title or the shop handle.
+   */
+  async list(q: PageInput<'createdAt'> & { status?: ModerationStatus | 'all' | undefined }) {
+    const term = q.q?.trim();
+    const base: Prisma.ModerationCaseWhereInput = term
+      ? {
+          listing: {
+            OR: [
+              { title: ilike(term) },
+              { seller: { handle: { contains: term.replace(/^@/, '').toLowerCase() } } },
+            ],
+          },
+        }
+      : {};
+    const where: Prisma.ModerationCaseWhereInput = {
+      ...base,
+      ...(q.status === 'all'
+        ? {}
+        : { status: q.status ?? { in: [ModerationStatus.pending, ModerationStatus.flagged] } }),
+    };
+    const [items, total, groups] = await Promise.all([
+      this.queue(where, q.sort ? [{ createdAt: q.dir }] : undefined, q.limit, q.offset),
+      this.db.moderationCase.count({ where }),
+      this.db.moderationCase.groupBy({ by: ['status'], where: base, _count: true }),
+    ]);
+    return { total, items, counts: tally(groups, 'status', MODERATION_STATUSES) };
+  }
+
+  async queue(
+    where: Prisma.ModerationCaseWhereInput,
+    // Flagged (prohibited wording) first, then oldest first: 2-hour review target.
+    orderBy: Prisma.ModerationCaseOrderByWithRelationInput[] = [{ status: 'desc' }, { createdAt: 'asc' }],
+    take = 50,
+    skip = 0,
+  ) {
     const cases = await this.db.moderationCase.findMany({
-      where: { status: status ? status : { in: ['pending', 'flagged'] } },
-      // Flagged (prohibited wording) first, then oldest first: 2-hour review target.
-      orderBy: [{ status: 'desc' }, { createdAt: 'asc' }],
-      take: 50,
+      where,
+      orderBy,
+      take,
+      skip,
       include: {
         listing: {
           select: {

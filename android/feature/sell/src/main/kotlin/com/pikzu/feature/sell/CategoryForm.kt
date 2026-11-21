@@ -1,19 +1,18 @@
 package com.pikzu.feature.sell
 
+import androidx.compose.material.icons.rounded.CalendarMonth
+import androidx.compose.material.icons.rounded.ChevronLeft
+import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.QrCodeScanner
 import androidx.compose.material.icons.Icons
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.ExposedDropdownMenuAnchorType
-import androidx.compose.material3.ExposedDropdownMenuBox
-import androidx.compose.material3.ExposedDropdownMenuDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SegmentedButton
@@ -27,8 +26,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.pikzu.core.designsystem.DropdownField
 import com.pikzu.core.designsystem.PhotoSlot
 import com.pikzu.core.network.Category
 import kotlinx.serialization.json.JsonElement
@@ -58,7 +57,21 @@ sealed interface FormField {
         val barcode: Boolean = false,
     ) : FormField
     data class Number(override val key: String, override val title: String, override val required: Boolean, val min: Double?, val max: Double?) : FormField
+
+    /** A calendar date (YYYY-MM-DD) or, with [month], a month (YYYY-MM, e.g. expiry). */
+    data class Date(
+        override val key: String,
+        override val title: String,
+        override val required: Boolean,
+        val month: Boolean,
+        /** No past dates/months (expiry). */
+        val futureOnly: Boolean,
+    ) : FormField
 }
+
+/** Same rules as the web form: `format: month`, a "YYYY-MM" title, or the expiry key. */
+private fun isMonthField(key: String, prop: JsonObject) =
+    prop.string("format") == "month" || "YYYY-MM" in (prop.string("title") ?: "") || key == "expiry"
 
 /** Fields in the category's uiSchema order; unknown property types are skipped (the server still validates). */
 fun formFields(category: Category): List<FormField> {
@@ -72,6 +85,8 @@ fun formFields(category: Category): List<FormField> {
         val enum = prop["enum"]?.jsonArray?.mapNotNull { it.jsonPrimitive.contentOrNull }
         when {
             enum != null -> FormField.Choice(key, title, key in required, enum)
+            prop.string("type") == "string" && (prop.string("format") == "date" || isMonthField(key, prop)) ->
+                FormField.Date(key, title, key in required, month = isMonthField(key, prop), futureOnly = key == "expiry")
             prop.string("type") == "number" || prop.string("type") == "integer" ->
                 FormField.Number(key, title, key in required, prop.number("minimum"), prop.number("maximum"))
             prop.string("type") == "string" ->
@@ -104,6 +119,7 @@ fun validate(fields: List<FormField>, values: Map<String, String>): String? {
             }
             is FormField.Text -> if (field.maxLength != null && value.length > field.maxLength) return "${field.title} is too long"
             is FormField.Choice -> if (value !in field.options) return "Pick a ${field.title.lowercase()}"
+            is FormField.Date -> if (!value.matches(Regex(if (field.month) "\\d{4}-\\d{2}" else "\\d{4}-\\d{2}-\\d{2}"))) return "Pick a ${field.title.lowercase()}"
         }
     }
     return null
@@ -231,6 +247,7 @@ fun CategoryFields(
                         null
                     },
                 )
+                is FormField.Date -> DateField(label, field, values[field.key]) { onChange(field.key, it) }
                 is FormField.Number -> OutlinedTextField(
                     value = values[field.key].orEmpty(),
                     onValueChange = { onChange(field.key, it.filter { c -> c.isDigit() || c == '.' }.take(10)) },
@@ -268,80 +285,6 @@ private fun SegmentedField(label: String, options: List<String>, selected: Strin
     }
 }
 
-/** Read-only dropdown: tap anywhere on the field to see the options. [options] are (value, label). */
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-fun DropdownField(
-    label: String,
-    display: String,
-    options: List<Pair<String, String>>,
-    modifier: Modifier = Modifier,
-    supporting: String? = null,
-    onPick: (String) -> Unit,
-) {
-    var open by remember { mutableStateOf(false) }
-    ExposedDropdownMenuBox(expanded = open, onExpandedChange = { open = it }, modifier = modifier) {
-        OutlinedTextField(
-            value = display,
-            onValueChange = {},
-            readOnly = true,
-            label = { Text(label) },
-            placeholder = { Text("Select") },
-            supportingText = supporting?.let { { Text(it) } },
-            trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = open) },
-            singleLine = true,
-            shape = MaterialTheme.shapes.medium,
-            modifier = Modifier.fillMaxWidth().menuAnchor(ExposedDropdownMenuAnchorType.PrimaryNotEditable),
-        )
-        DropdownMenu(expanded = open, onDismissRequest = { open = false }, modifier = Modifier.exposedDropdownSize(true)) {
-            options.forEach { (value, text) ->
-                DropdownMenuItem(
-                    text = { Text(text, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                    onClick = {
-                        onPick(value)
-                        open = false
-                    },
-                    contentPadding = ExposedDropdownMenuDefaults.ItemContentPadding,
-                )
-            }
-        }
-    }
-}
-
-/** Type-ahead dropdown: suggestions filter as you type, and any value can be entered. */
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-fun SuggestField(label: String, value: String, suggestions: List<String>, onChange: (String) -> Unit, modifier: Modifier = Modifier, limit: Int = 8) {
-    var open by remember { mutableStateOf(false) }
-    val matches = suggestions.filter { it.contains(value.trim(), ignoreCase = true) && !it.equals(value.trim(), ignoreCase = true) }.take(limit)
-    ExposedDropdownMenuBox(expanded = open && matches.isNotEmpty(), onExpandedChange = { open = it }, modifier = modifier) {
-        OutlinedTextField(
-            value = value,
-            onValueChange = {
-                onChange(it.take(60))
-                open = true
-            },
-            label = { Text(label) },
-            trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = open && matches.isNotEmpty()) },
-            singleLine = true,
-            shape = MaterialTheme.shapes.medium,
-            modifier = Modifier.fillMaxWidth().menuAnchor(ExposedDropdownMenuAnchorType.PrimaryEditable),
-        )
-        DropdownMenu(expanded = open && matches.isNotEmpty(), onDismissRequest = { open = false }, modifier = Modifier.exposedDropdownSize(true)) {
-            matches.forEach { city ->
-                DropdownMenuItem(
-                    text = { Text(city) },
-                    onClick = {
-                        onChange(city)
-                        open = false
-                    },
-                    contentPadding = ExposedDropdownMenuDefaults.ItemContentPadding,
-                )
-            }
-        }
-    }
-}
-
 /** Opens Google's barcode scanner (books' EAN-13 / ISBN); [onCode] gets the digits. Cancel is silent. */
 fun scanBarcode(context: android.content.Context, onCode: (String) -> Unit) {
     val options = com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions.Builder()
@@ -353,5 +296,109 @@ fun scanBarcode(context: android.content.Context, onCode: (String) -> Unit) {
         .build()
     com.google.mlkit.vision.codescanner.GmsBarcodeScanning.getClient(context, options).startScan()
         .addOnSuccessListener { code -> code.rawValue?.takeIf(String::isNotBlank)?.let(onCode) }
-        .addOnFailureListener { android.widget.Toast.makeText(context, "Couldn't open the scanner. Type it instead.", android.widget.Toast.LENGTH_SHORT).show() }
+        .addOnFailureListener { com.pikzu.core.designsystem.Toasts.error("Couldn't open the scanner. Type it instead.") }
+}
+
+// ---- date and month pickers ---------------------------------------------------------------
+
+private val MONTHS = java.time.Month.entries.map { it.getDisplayName(java.time.format.TextStyle.SHORT, java.util.Locale.ENGLISH) }
+
+/** "2027-03" -> "March 2027"; "2027-03-14" -> "14 Mar 2027"; anything else as is. */
+fun dateLabel(value: String?, month: Boolean): String {
+    if (value.isNullOrBlank()) return ""
+    return runCatching {
+        if (month) {
+            val ym = java.time.YearMonth.parse(value)
+            "${ym.month.getDisplayName(java.time.format.TextStyle.FULL, java.util.Locale.ENGLISH)} ${ym.year}"
+        } else {
+            java.time.LocalDate.parse(value).format(java.time.format.DateTimeFormatter.ofPattern("d MMM yyyy", java.util.Locale.ENGLISH))
+        }
+    }.getOrDefault(value)
+}
+
+/** Read-only field that opens a calendar (dates) or a month grid (months) instead of typing. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun DateField(label: String, field: FormField.Date, value: String?, onPick: (String) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    androidx.compose.foundation.layout.Box {
+        OutlinedTextField(
+            value = dateLabel(value, field.month),
+            onValueChange = {},
+            readOnly = true,
+            label = { Text(label) },
+            placeholder = { Text(if (field.month) "Pick month" else "Pick date") },
+            supportingText = if (field.futureOnly) ({ Text("Month and year printed on the pack") }) else null,
+            trailingIcon = { Icon(Icons.Rounded.CalendarMonth, null) },
+            singleLine = true,
+            shape = MaterialTheme.shapes.medium,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        // The whole field opens the picker (a read-only text field would take the tap otherwise).
+        androidx.compose.foundation.layout.Box(
+            Modifier.matchParentSize().clickable(onClickLabel = "Choose ${field.title}") { open = true },
+        )
+    }
+    if (!open) return
+    if (field.month) {
+        MonthPickerDialog(value, field.futureOnly, onDismiss = { open = false }) {
+            onPick(it)
+            open = false
+        }
+    } else {
+        val state = androidx.compose.material3.rememberDatePickerState(
+            initialSelectedDateMillis = value?.let { runCatching { java.time.LocalDate.parse(it).toEpochDay() * 86_400_000 }.getOrNull() },
+        )
+        androidx.compose.material3.DatePickerDialog(
+            onDismissRequest = { open = false },
+            confirmButton = {
+                androidx.compose.material3.TextButton(onClick = {
+                    state.selectedDateMillis?.let { onPick(java.time.LocalDate.ofEpochDay(it / 86_400_000).toString()) }
+                    open = false
+                }) { Text("OK") }
+            },
+            dismissButton = { androidx.compose.material3.TextButton(onClick = { open = false }) { Text("Cancel") } },
+        ) { androidx.compose.material3.DatePicker(state) }
+    }
+}
+
+/** Year stepper over a 4x3 month grid; past months are off when [futureOnly]. */
+@Composable
+private fun MonthPickerDialog(value: String?, futureOnly: Boolean, onDismiss: () -> Unit, onPick: (String) -> Unit) {
+    val now = java.time.YearMonth.now()
+    val initial = value?.let { runCatching { java.time.YearMonth.parse(it) }.getOrNull() }
+    var year by remember { mutableStateOf((initial ?: now).year) }
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = onDismiss,
+        confirmButton = { androidx.compose.material3.TextButton(onClick = onDismiss) { Text("Cancel") } },
+        title = {
+            androidx.compose.foundation.layout.Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                IconButton(onClick = { year-- }, enabled = !futureOnly || year > now.year) {
+                    Icon(Icons.Rounded.ChevronLeft, "Previous year")
+                }
+                Text("$year", Modifier.weight(1f), textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                IconButton(onClick = { year++ }, enabled = year < now.year + 15) {
+                    Icon(Icons.Rounded.ChevronRight, "Next year")
+                }
+            }
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                MONTHS.chunked(3).forEachIndexed { row, names ->
+                    androidx.compose.foundation.layout.Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        names.forEachIndexed { col, name ->
+                            val ym = java.time.YearMonth.of(year, row * 3 + col + 1)
+                            androidx.compose.material3.FilterChip(
+                                selected = ym == initial,
+                                enabled = !futureOnly || !ym.isBefore(now),
+                                onClick = { onPick(ym.toString()) },
+                                label = { Text(name, Modifier.fillMaxWidth(), textAlign = androidx.compose.ui.text.style.TextAlign.Center) },
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                    }
+                }
+            }
+        },
+    )
 }

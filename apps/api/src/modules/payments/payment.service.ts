@@ -1,3 +1,4 @@
+import { SettingsService } from '../../platform/settings/settings.service.js';
 import { createHmac, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import {
   BadGatewayException,
@@ -51,6 +52,7 @@ export class PaymentService {
     private readonly gateways: PaymentGateways,
     private readonly states: OrderStateService,
     private readonly config: AppConfig,
+    private readonly settings: SettingsService,
   ) {}
 
   async initiate(
@@ -58,6 +60,7 @@ export class PaymentService {
     input: { orderId: string; gateway: Gateway; returnTo?: ReturnTo | undefined },
   ) {
     this.gateways.assertEnabled(input.gateway);
+    await this.settings.assertOn(`payments.${input.gateway}`);
     const order = await this.db.order.findFirst({ where: { id: input.orderId, buyerUserId: buyer.id } });
     if (!order) throw new NotFoundException();
     if (order.state !== 'CREATED' && order.state !== 'PAYMENT_PENDING') {
@@ -106,6 +109,7 @@ export class PaymentService {
     returnTo?: ReturnTo | undefined;
   }) {
     this.gateways.assertEnabled(input.gateway);
+    await this.settings.assertOn(`payments.${input.gateway}`);
     const attempt = await this.db.paymentAttempt.create({
       data: {
         id: randomUUID(),

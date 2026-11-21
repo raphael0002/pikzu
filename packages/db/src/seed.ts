@@ -1,4 +1,5 @@
 import { createPrismaClient } from './index.js';
+import { COURIER_SEEDS } from './delivery-zones.js';
 import { CATEGORY_SEEDS, COURIER_ZONE_SEEDS } from './seed-data.js';
 
 /** Idempotent reference-data seed. Safe to run on every deploy. */
@@ -22,6 +23,10 @@ async function main(): Promise<void> {
         },
       });
     }
+    for (const courier of COURIER_SEEDS) {
+      // Ops own names, modes and on/off once a courier exists.
+      await db.courier.upsert({ where: { code: courier.code }, create: courier, update: {} });
+    }
     for (const zone of COURIER_ZONE_SEEDS) {
       await db.courierZone.upsert({
         where: {
@@ -33,7 +38,8 @@ async function main(): Promise<void> {
         },
         create: zone,
         // Zone codes follow courier configuration; fees stay as ops set them.
-        update: { zoneCode: zone.zoneCode },
+        // Existing zones keep the fees and codes ops set.
+        update: {},
       });
     }
     console.warn(`seeded ${CATEGORY_SEEDS.length} categories, ${COURIER_ZONE_SEEDS.length} courier zones`);

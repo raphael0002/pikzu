@@ -95,6 +95,9 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.ripple
 import androidx.compose.material3.toShape
 import androidx.compose.runtime.Composable
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.currentStateAsState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -142,11 +145,20 @@ fun Modifier.expressiveClickable(enabled: Boolean = true, onClick: () -> Unit): 
     return pressScale(interaction).clickable(interaction, ripple(), enabled = enabled, onClick = onClick)
 }
 
+/**
+ * True while this screen is resumed: on top and the app in front. Tabs stay composed while hidden
+ * (instant switching), so looping decoration checks this and stops drawing frames off screen.
+ */
+@Composable
+fun screenResumed(): Boolean =
+    LocalLifecycleOwner.current.lifecycle.currentStateAsState().value.isAtLeast(Lifecycle.State.RESUMED)
+
 /** Skeleton shimmer for loading placeholders. */
 @Composable
 fun Modifier.shimmer(): Modifier {
     val base = MaterialTheme.colorScheme.surfaceContainerHigh
     val shine = MaterialTheme.colorScheme.surfaceContainerLowest
+    if (!screenResumed()) return background(base)
     val x by rememberInfiniteTransition(label = "shimmer").animateFloat(
         -400f,
         1400f,
@@ -319,12 +331,16 @@ fun EmptyState(
     action: String? = null,
     onAction: (() -> Unit)? = null,
 ) {
-    val turn by rememberInfiniteTransition(label = "empty").animateFloat(
-        0f,
-        360f,
-        infiniteRepeatable(tween(24_000, easing = LinearEasing), RepeatMode.Restart),
-        label = "emptyTurn",
-    )
+    val turn = if (screenResumed()) {
+        rememberInfiniteTransition(label = "empty").animateFloat(
+            0f,
+            360f,
+            infiniteRepeatable(tween(24_000, easing = LinearEasing), RepeatMode.Restart),
+            label = "emptyTurn",
+        ).value
+    } else {
+        0f
+    }
     Column(
         modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 32.dp),
         horizontalAlignment = Alignment.CenterHorizontally,

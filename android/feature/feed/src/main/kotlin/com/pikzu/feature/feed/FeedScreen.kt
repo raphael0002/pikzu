@@ -21,7 +21,6 @@ import androidx.compose.material3.SegmentedButton
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Fullscreen
-import androidx.compose.ui.draw.blur
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.animation.core.Spring
 import androidx.compose.foundation.pager.HorizontalPager
@@ -379,13 +378,16 @@ fun FeedScreen(
     onTag: (String) -> Unit = {},
     /** Bumped when Home is tapped while already on Home: refresh to the newest feed. */
     refreshSignal: Int = 0,
+    /** False while another screen covers Home: the feed stays composed (instant return) but paused. */
+    visible: Boolean = true,
     viewModel: FeedViewModel = koinViewModel(),
 ) = PikzuTheme(darkTheme = true) {
     val state = viewModel.state
     LaunchedEffect(refreshSignal) { if (refreshSignal > 0) viewModel.refresh() }
     val context = LocalContext.current
     LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) { viewModel.player.player.pause() }
-    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { viewModel.resume() }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { if (visible) viewModel.resume() }
+    LaunchedEffect(visible) { if (visible) viewModel.resume() else viewModel.player.player.pause() }
 
     fun locate() = requestCoarseLocation(context) { loc ->
         if (loc != null) {
@@ -414,6 +416,8 @@ fun FeedScreen(
     PikzuRefreshBox(isRefreshing = state.refreshing, onRefresh = viewModel::refresh, modifier = Modifier.fillMaxSize().background(Color.Black)) {
     Box(Modifier.fillMaxSize()) {
         when {
+            // Hidden: no shimmer or empty-state animation ticking behind other screens.
+            state.items.isEmpty() && !visible -> Unit
             state.items.isEmpty() && state.loading -> FeedSkeleton()
             state.items.isEmpty() -> EmptyState(
                 icon = when (state.tab) {
@@ -447,12 +451,15 @@ fun FeedScreen(
             )
             else -> key(state.tab, state.generation) {
                 val pager = rememberPagerState(pageCount = { state.items.size })
-                LaunchedEffect(pager) { snapshotFlow { pager.currentPage }.collect(viewModel::onPage) }
+                // The clip switches once a swipe has settled, not halfway through it: the player swap
+                // (surface, source, prepare) never lands inside the swipe animation.
+                LaunchedEffect(pager) { snapshotFlow { pager.settledPage }.collect(viewModel::onPage) }
                 VerticalPager(state = pager, modifier = Modifier.fillMaxSize(), beyondViewportPageCount = 1, key = { state.items[it].id }) { page ->
                     val card = state.items[page]
                     ClipPage(
                         card = card,
-                        active = pager.currentPage == page,
+                        active = pager.settledPage == page,
+                        visible = visible,
                         viewModel = viewModel,
                         onBuy = { onBuy(card.id) },
                         onMessage = { onMessage(card.id) },
@@ -564,6 +571,7 @@ private fun FeedTab(label: String, selected: Boolean, onClick: () -> Unit) {
 private fun ClipPage(
     card: ListingCard,
     active: Boolean,
+    visible: Boolean,
     viewModel: FeedViewModel,
     onBuy: () -> Unit,
     onMessage: () -> Unit,
@@ -616,26 +624,26 @@ private fun ClipPage(
             // never lands on a blank page; a tiny cached thumbnail shows while the full one loads.
             HorizontalPager(gallery, Modifier.fillMaxSize(), key = { it }, beyondViewportPageCount = card.images.size) { i ->
                 Box(Modifier.fillMaxSize().background(Color.Black)) {
-                    AsyncImage(cldSized(card.images[i], 64), null, Modifier.fillMaxSize().blur(24.dp), contentScale = ContentScale.Crop)
+                    // A 64 px thumbnail scaled up is already soft: no blur pass (a GPU blur per photo
+                    // of every composed post cost frames while swiping).
+                    AsyncImage(cldSized(card.images[i], 64), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
                     AsyncImage(cldSized(card.images[i], 1080), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
                 }
             }
         } else {
-            // Instant colour from the blurhash, then the poster, then video (a texture view, so the
-            // acrylic navigation can frost it).
+            // Instant colour from the blurhash, then the poster, then video.
             BlurHashImage(card.media?.blurhash, Modifier.fillMaxSize())
             val poster = card.media?.poster?.let(::resolveMediaUrl)
-            if (active) {
-                ContentFrame(
-                    player = viewModel.player.player,
-                    modifier = Modifier.fillMaxSize(),
-                    surfaceType = SURFACE_TYPE_TEXTURE_VIEW,
-                    contentScale = ContentScale.Crop,
-                    shutter = { AsyncImage(poster, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) },
-                )
-            } else {
-                AsyncImage(poster, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-            }
+            // Every composed clip page keeps its own video view; only the active one holds the
+            // player. A swipe just moves the player to a view that already exists (creating one
+            // mid-swipe was the hitch). The poster covers each view until its first frame.
+            ContentFrame(
+                player = if (active) viewModel.player.player else null,
+                modifier = Modifier.fillMaxSize(),
+                surfaceType = SURFACE_TYPE_TEXTURE_VIEW,
+                contentScale = ContentScale.Crop,
+                shutter = { AsyncImage(poster, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) },
+            )
         }
         }
 
@@ -691,7 +699,7 @@ private fun ClipPage(
         }
         // Seek bar: only while paused, on its own layer in the gap above the tab bar, so showing it
         // or dragging it never moves the caption and card.
-        if (active && !photos) {
+        if (active && visible && !photos) {
             val showSeek = viewModel.userPaused || scrubbing
             val seekAlpha by animateFloatAsState(if (showSeek) 1f else 0f, tween(180), label = "seek")
             if (seekAlpha > 0.01f) {
@@ -792,7 +800,7 @@ private fun ProductCard(card: ListingCard, onOpen: () -> Unit, onBuy: () -> Unit
                 )
             }
         }
-        val buyable = card.status == "active"
+        val buyable = card.status == "active" || card.pendingOrderId != null
         Box(
             Modifier
                 .height(38.dp)
@@ -803,10 +811,13 @@ private fun ProductCard(card: ListingCard, onOpen: () -> Unit, onBuy: () -> Unit
             contentAlignment = Alignment.Center,
         ) {
             Text(
-                when (card.status) {
+                when {
+                    card.pendingOrderId != null -> "Finish"
+                    else -> when (card.status) {
                     "active" -> "Buy"
                     "reserved" -> "Reserved"
                     else -> "Sold"
+                    }
                 },
                 color = if (buyable) Pikzu.colors.onMarigold else Color.White,
                 style = MaterialTheme.typography.labelLarge,

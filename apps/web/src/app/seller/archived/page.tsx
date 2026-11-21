@@ -19,7 +19,7 @@ export default function ArchivedPage() {
   const days = (iso: string) => Math.max(0, Math.ceil((new Date(iso).getTime() - Date.now()) / 86_400_000));
   return (
     <Page title="Archived items" wide>
-      <p className="text-sm text-muted">
+      <p className="text-body-m text-muted">
         Deleted items wait here for 30 days. Restore one to put it back on your shop.
       </p>
       {list.data?.length === 0 && <p className="text-muted">Nothing deleted.</p>}
@@ -28,7 +28,7 @@ export default function ArchivedPage() {
           items={list.data}
           footer={(item) => (
             <div className="space-y-1">
-              <p className="text-xs text-muted">
+              <p className="text-body-s text-muted">
                 Deleted for good in {days((item as Archived).purgeAt)} days
               </p>
               <Button

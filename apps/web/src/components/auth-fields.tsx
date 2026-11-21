@@ -2,7 +2,7 @@
 
 import { Eye, EyeOff } from 'lucide-react';
 import { useEffect, useState, type InputHTMLAttributes } from 'react';
-import { Alert, Button } from '@/components/ui';
+import { Alert, Button, Field } from '@/components/ui';
 import { api, errorMessage } from '@/lib/api';
 
 /** Password input with a show/hide eye. */
@@ -13,25 +13,23 @@ export function PasswordInput({
 }: InputHTMLAttributes<HTMLInputElement> & { label: string; hint?: string }) {
   const [visible, setVisible] = useState(false);
   return (
-    <label className="block space-y-1">
-      <span className="text-sm font-medium">{label}</span>
-      <span className="relative block">
-        <input
-          {...props}
-          type={visible ? 'text' : 'password'}
-          className="tap w-full rounded-card border border-border bg-surface px-3 pr-12 outline-none focus:border-accent"
-        />
+    <Field
+      {...props}
+      label={label}
+      hint={hint}
+      type={visible ? 'text' : 'password'}
+      end={
         <button
           type="button"
           onClick={() => setVisible((v) => !v)}
           aria-label={visible ? 'Hide password' : 'Show password'}
-          className="absolute inset-y-0 right-0 grid w-12 place-items-center text-muted hover:text-text"
+          aria-pressed={visible}
+          className="press grid size-12 place-items-center rounded-full text-muted hover:text-text"
         >
           {visible ? <EyeOff size={18} aria-hidden /> : <Eye size={18} aria-hidden />}
         </button>
-      </span>
-      {hint && <span className="block text-xs text-muted">{hint}</span>}
-    </label>
+      }
+    />
   );
 }
 
@@ -45,7 +43,7 @@ export function CodeInput({ value, onChange }: { value: string; onChange: (v: st
       autoComplete="one-time-code"
       aria-label="6-digit code"
       placeholder="••••••"
-      className="tap w-full rounded-card border border-border bg-surface px-3 text-center font-mono text-3xl tracking-[0.6em] outline-none focus:border-accent"
+      className="h-16 w-full rounded-md border border-border-strong bg-surface px-3 text-center font-mono text-headline-l tracking-[0.6em] tabular-nums outline-none transition-[border-color,box-shadow] duration-150 focus:border-secondary focus:ring-2 focus:ring-secondary/25"
       autoFocus
     />
   );
@@ -67,7 +65,7 @@ export function ResendCode({ onResend }: { onResend: () => Promise<unknown> }) {
         setLeft(60);
         void onResend().catch(() => undefined);
       }}
-      className="text-sm text-muted underline disabled:no-underline disabled:opacity-60"
+      className="text-title-s text-secondary hover:underline disabled:text-muted disabled:no-underline tabular-nums"
     >
       {left > 0 ? `Resend code in ${left}s` : 'Resend code'}
     </button>
@@ -106,7 +104,7 @@ export function VerifyEmailStep({ email, onVerified }: { email: string; onVerifi
         if (code.length === 6) void submit(code);
       }}
     >
-      <p className="text-sm text-muted">
+      <p className="text-body-m text-muted">
         Enter the 6-digit code we sent to <span className="text-text">{email}</span>. It expires in 10
         minutes.
       </p>
@@ -118,8 +116,8 @@ export function VerifyEmailStep({ email, onVerified }: { email: string; onVerifi
         }}
       />
       {error && <Alert tone="error">{error}</Alert>}
-      <Button type="submit" disabled={busy || code.length < 6} className="w-full">
-        {busy ? 'Checking…' : 'Verify'}
+      <Button type="submit" size="lg" loading={busy} disabled={code.length < 6} className="w-full">
+        Verify
       </Button>
       <div className="flex items-center justify-between">
         <ResendCode
@@ -130,7 +128,7 @@ export function VerifyEmailStep({ email, onVerified }: { email: string; onVerifi
             })
           }
         />
-        <span className="text-xs text-muted">Pikzu staff never ask for this code.</span>
+        <span className="text-body-s text-muted">Pikzu staff never ask for this code.</span>
       </div>
     </form>
   );

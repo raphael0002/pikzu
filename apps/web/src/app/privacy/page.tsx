@@ -1,7 +1,7 @@
 import type { Metadata } from 'next';
 import { LegalDocument } from '@/components/legal-document';
 
-export const metadata: Metadata = { title: 'Privacy policy · Pikzu' };
+export const metadata: Metadata = { title: 'Privacy policy' };
 
 const SECTIONS: [string, string[]][] = [
   [

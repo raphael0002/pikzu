@@ -6,6 +6,18 @@ import { isDeal, offerLabel, priceNow, saleActive } from './deals.js';
 
 export type TrustBadge = 'top_seller' | 'trusted' | 'new';
 
+/**
+ * The verified tick, everywhere a seller appears: identity (KYC) verified, and a business also
+ * needs its e-commerce registration number (individuals don't have one).
+ */
+export function isVerifiedSeller(s: {
+  kycStatus: string;
+  type: string;
+  ecomListingNo?: string | null;
+}): boolean {
+  return s.kycStatus === 'verified' && (s.type === 'individual' || Boolean(s.ecomListingNo));
+}
+
 export function trustBadge(trustScore: number, completedOrders: number): TrustBadge {
   if (trustScore >= 80 && completedOrders >= 20) return 'top_seller';
   if (trustScore >= 60 && completedOrders >= 3) return 'trusted';
@@ -89,7 +101,7 @@ export class ListingPresenter {
   ) {
     if (ids.length === 0) return [];
     const now = new Date();
-    const [rows, saved, deliveryFromPaisa, areas, follows, offers] = await Promise.all([
+    const [rows, saved, deliveryFromPaisa, areas, follows, offers, held] = await Promise.all([
       this.db.listing.findMany({ where: { id: { in: ids }, ...where }, select: listingCardSelect }),
       viewerId
         ? this.db.listingSave.findMany({
@@ -121,7 +133,22 @@ export class ListingPresenter {
         orderBy: { createdAt: 'desc' },
         take: 200,
       }),
+      // Items this viewer is in the middle of paying for (left the wallet without finishing).
+      viewerId
+        ? this.db.orderItem.findMany({
+            where: {
+              listingId: { in: ids },
+              order: {
+                buyerUserId: viewerId,
+                state: { in: ['CREATED', 'PAYMENT_PENDING'] },
+                paymentMethod: { not: 'cod' },
+              },
+            },
+            select: { listingId: true, orderId: true },
+          })
+        : Promise.resolve([]),
     ]);
+    const heldOrder = new Map(held.map((h) => [h.listingId, h.orderId]));
     const usable = offers.filter((o) => o.maxUses === null || o.uses < o.maxUses);
     const followed = new Set(follows.map((f) => f.seller_id));
     const areaById = new Map(areas.map((a) => [a.id, { lat: a.lat, lng: a.lng }]));
@@ -145,6 +172,8 @@ export class ListingPresenter {
           /** Public promo codes buyers can use on this item. */
           offers: cardOffers,
           saved: savedIds.has(row.id),
+          /** Set when the viewer's own unpaid order holds this item: offer "Finish checkout". */
+          ...(heldOrder.has(row.id) ? { pendingOrderId: heldOrder.get(row.id) } : {}),
           area: areaById.get(row.id) ?? null,
           // Drives the feed's follow button: hidden on your own listings and once followed.
           seller: {
@@ -208,9 +237,7 @@ export class ListingPresenter {
         avatarUrl: row.seller.avatarUrl,
         type: row.seller.type,
         badge: trustBadge(row.seller.trustScore, row.seller.completedOrders),
-        verified:
-          row.seller.kycStatus === 'verified' &&
-          (row.seller.type === 'individual' || Boolean(row.seller.ecomListingNo)),
+        verified: isVerifiedSeller(row.seller),
         isPro: row.seller.isPro,
       },
       images: row.images,

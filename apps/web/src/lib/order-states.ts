@@ -35,3 +35,57 @@ export function timeLeft(until: string | null, now = Date.now()): string | null 
   const minutes = Math.floor((ms % 3_600_000) / 60_000);
   return `${hours}h ${String(minutes).padStart(2, '0')}m`;
 }
+
+/** The 5-step tracker (Android): Paid → Packed → Shipped → Delivered → Done. */
+export const TRACKER = ['Paid', 'Packed', 'Shipped', 'Delivered', 'Done'] as const;
+
+/** Index of the current tracker step, or -1 before payment / for cancelled and refunded. */
+export function trackerStep(state: string, paymentMethod?: string): number {
+  switch (state) {
+    case 'CREATED':
+      return paymentMethod === 'cod' ? 0 : -1;
+    case 'PAID_HELD':
+      return 0;
+    case 'READY_FOR_PICKUP':
+      return 1;
+    case 'IN_TRANSIT':
+      return 2;
+    case 'DELIVERED':
+    case 'DISPUTED':
+      return 3;
+    case 'RELEASED':
+      return 4;
+    default:
+      return -1;
+  }
+}
+
+/** Step labels: with COD the first step reads "Confirmed". */
+export const trackerLabels = (paymentMethod?: string) =>
+  TRACKER.map((l, i) => (i === 0 && paymentMethod === 'cod' ? 'Confirmed' : l));
+
+export type StateTone = 'good' | 'progress' | 'danger' | 'muted';
+export function stateTone(state: string): StateTone {
+  if (state === 'RELEASED' || state === 'PAID_HELD') return 'good';
+  if (state === 'DISPUTED') return 'danger';
+  if (state === 'CANCELLED' || state === 'REFUNDED') return 'muted';
+  return 'progress';
+}
+
+export const isOpenOrder = (state: string) => !['RELEASED', 'REFUNDED', 'CANCELLED'].includes(state);
+
+/** "esewa" → "eSewa" (never the raw value). */
+export const paymentName = (m: string) =>
+  ({ esewa: 'eSewa', khalti: 'Khalti', connectips: 'ConnectIPS', cod: 'Cash on delivery' })[m] ?? m;
+
+/** Weight presets for Book pickup (kg). */
+export const PICKUP_WEIGHTS = [0.5, 1, 2, 5] as const;
+
+const COURIERS: Record<string, string> = {
+  pathao: 'Pathao',
+  ncm: 'Nepal Can Move (NCM)',
+  upaya: 'Upaya City Cargo',
+};
+/** Display name for a courier code (the API sends `courierName` for couriers ops add later). */
+export const courierName = (c: string) =>
+  COURIERS[c] ?? c.replace(/[_-]+/g, ' ').replace(/(^|\s)\w/g, (m) => m.toUpperCase());

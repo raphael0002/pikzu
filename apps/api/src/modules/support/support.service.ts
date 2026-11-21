@@ -9,6 +9,7 @@ import {
 import { PrismaClient, type Prisma, type SupportTicket } from '@pikzu/db';
 import { isStaff, parseRoles } from '@pikzu/contracts';
 import { AuditService } from '../../platform/audit/audit.service.js';
+import { paged, type PageInput } from '../../platform/http/paging.js';
 import { AppConfig } from '../../platform/config/config.module.js';
 import { Mailer } from '../../platform/mail/mailer.js';
 import { ticketEmail } from '../../platform/mail/templates.js';
@@ -272,7 +273,10 @@ export class SupportService {
    * The queue: [view] "mine" (assigned to me), "unassigned", "waiting" (customer replied last),
    * "all" open ones, or "done"; urgent and most overdue first. [q] matches the number or subject.
    */
-  async queue(staff: AuthUser, view: 'mine' | 'unassigned' | 'waiting' | 'all' | 'done', q?: string) {
+  async queue(
+    staff: AuthUser,
+    { view, q, limit, offset }: PageInput & { view: 'mine' | 'unassigned' | 'waiting' | 'all' | 'done' },
+  ) {
     const term = q?.trim();
     const where: Prisma.SupportTicketWhereInput = {
       ...(view === 'done'
@@ -290,14 +294,21 @@ export class SupportService {
           }
         : {}),
     };
-    const rows = await this.db.supportTicket.findMany({
-      where,
-      orderBy: view === 'done' ? [{ updatedAt: 'desc' }] : [{ priority: 'desc' }, { dueAt: 'asc' }],
-      take: 200,
-    });
+    const { total, items: rows } = await paged(
+      this.db.supportTicket.findMany({
+        where,
+        orderBy:
+          view === 'done'
+            ? [{ updatedAt: 'desc' }, { id: 'desc' }]
+            : [{ priority: 'desc' }, { dueAt: 'asc' }, { id: 'asc' }],
+        take: limit,
+        skip: offset,
+      }),
+      this.db.supportTicket.count({ where }),
+    );
     const users = await this.people(rows.flatMap((r) => [r.userId, r.assigneeUserId]));
     const now = Date.now();
-    return rows.map((r) => ({
+    const items = rows.map((r) => ({
       ...this.summary(r),
       customer: users.get(r.userId) ?? null,
       assignee: r.assigneeUserId ? (users.get(r.assigneeUserId) ?? null) : null,
@@ -306,6 +317,7 @@ export class SupportService {
         r.dueAt.getTime() < now &&
         (r.status === 'open' || r.status === 'waiting_on_user'),
     }));
+    return { total, items };
   }
 
   /** Counts for the queue tabs and the dashboard. */

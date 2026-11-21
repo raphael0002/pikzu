@@ -1,6 +1,9 @@
 import { ConflictException, Injectable, NotFoundException } from '@nestjs/common';
-import { PrismaClient } from '@pikzu/db';
+import { PrismaClient, RefundStatus, type Prisma } from '@pikzu/db';
 import { AuditService } from '../../platform/audit/audit.service.js';
+import { sortBy, tally, type PageInput } from '../../platform/http/paging.js';
+
+export const REFUND_STATUSES = Object.values(RefundStatus);
 import type { AuthUser } from '../identity/decorators.js';
 
 /**
@@ -15,18 +18,46 @@ export class RefundService {
     private readonly audit: AuditService,
   ) {}
 
-  async queue() {
-    const refunds = await this.db.refund.findMany({
-      where: { status: { in: ['pending', 'processing', 'failed'] } },
-      orderBy: { dueBy: 'asc' },
-      take: 200,
-      include: {
-        order: { select: { number: true } },
-        paymentAttempt: { select: { gateway: true, gatewayRef: true } },
-      },
-    });
+  /**
+   * Default: the open queue (pending, processing, failed), nearest deadline first; `status=all`
+   * adds completed ones. `q` matches the order number or the shop handle.
+   */
+  async list(q: PageInput<'createdAt' | 'amountPaisa'> & { status?: RefundStatus | 'all' | undefined }) {
+    const term = q.q?.trim();
+    const base: Prisma.RefundWhereInput = term
+      ? {
+          order: {
+            OR: [
+              { number: term.toUpperCase().replace(/^#/, '') },
+              { seller: { handle: { contains: term.replace(/^@/, '').toLowerCase() } } },
+            ],
+          },
+        }
+      : {};
+    const where: Prisma.RefundWhereInput = {
+      ...base,
+      ...(q.status === 'all'
+        ? {}
+        : {
+            status: q.status ?? { in: [RefundStatus.pending, RefundStatus.processing, RefundStatus.failed] },
+          }),
+    };
+    const [refunds, total, groups] = await Promise.all([
+      this.db.refund.findMany({
+        where,
+        orderBy: q.sort ? [sortBy(q.sort, q.dir), { id: q.dir }] : [{ dueBy: 'asc' }, { id: 'asc' }],
+        take: q.limit,
+        skip: q.offset,
+        include: {
+          order: { select: { number: true } },
+          paymentAttempt: { select: { gateway: true, gatewayRef: true } },
+        },
+      }),
+      this.db.refund.count({ where }),
+      this.db.refund.groupBy({ by: ['status'], where: base, _count: true }),
+    ]);
     const now = Date.now();
-    return refunds.map((r) => ({
+    const items = refunds.map((r) => ({
       id: r.id,
       orderId: r.orderId,
       orderNumber: r.order.number,
@@ -36,9 +67,10 @@ export class RefundService {
       gateway: r.paymentAttempt?.gateway ?? null,
       gatewayRef: r.paymentAttempt?.gatewayRef ?? null,
       dueBy: r.dueBy,
-      overdue: r.dueBy.getTime() < now,
+      overdue: r.dueBy.getTime() < now && r.status !== 'completed',
       failureReason: r.failureReason,
     }));
+    return { total, items, counts: tally(groups, 'status', REFUND_STATUSES) };
   }
 
   async complete(staff: AuthUser, refundId: string, gatewayRef: string, ip?: string) {

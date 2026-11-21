@@ -17,25 +17,40 @@ import {
 } from '@nestjs/common';
 import { ApiTags } from '@nestjs/swagger';
 import { STAFF_ROLES, USER_ROLES, parseRoles } from '@pikzu/contracts';
-import { PrismaClient } from '@pikzu/db';
+import { ListingStatus, PrismaClient, type Prisma } from '@pikzu/db';
 import { createZodDto } from 'nestjs-zod';
 import { z } from 'zod';
 import { AuditService } from '../../platform/audit/audit.service.js';
+import { ilike, pageQuery, paged, sortBy, statusOrAll, tally } from '../../platform/http/paging.js';
 import { CurrentUser, Roles, type AuthUser } from '../identity/decorators.js';
 import { MAX_CLIP_SEC } from '../media/video-rules.js';
 import { CatalogModule } from '../catalog/catalog.module.js';
 import { ListingService } from '../catalog/listing.service.js';
+import { OrdersModule } from '../orders/orders.module.js';
+import { AdminOpsController, AdminOpsService } from './operations.js';
+
+const isoDate = z.iso.date();
+/** YYYY-MM-DD as a Nepal-time (UTC+05:45) day: its start, or the start of the next day. */
+const nptDay = (d: string, next = false) =>
+  new Date(new Date(`${d}T00:00:00+05:45`).getTime() + (next ? 86_400_000 : 0));
 
 class AuditQuery extends createZodDto(
-  z.object({
+  pageQuery(['at'] as const).extend({
     targetType: z.string().max(40).optional(),
     targetId: z.string().max(80).optional(),
     action: z.string().max(60).optional(),
-    before: z.coerce.number().int().positive().optional(),
-    limit: z.coerce.number().int().min(1).max(200).default(50),
+    actorId: z.string().max(64).optional(),
+    from: isoDate.optional(),
+    to: isoDate.optional(),
   }),
 ) {}
-class UserSearchQuery extends createZodDto(z.object({ q: z.string().trim().min(2).max(100) })) {}
+const USER_ROLE_FILTERS = ['user', 'staff', 'admin', 'moderator', 'support', 'finance'] as const;
+class UserSearchQuery extends createZodDto(
+  pageQuery(['createdAt', 'name', 'email'] as const).extend({
+    role: z.enum(USER_ROLE_FILTERS).optional(),
+    banned: z.enum(['true', 'false']).optional(),
+  }),
+) {}
 class SetRolesDto extends createZodDto(z.object({ roles: z.array(z.enum(USER_ROLES)).min(1).max(5) })) {}
 
 class CategoryDto extends createZodDto(
@@ -62,7 +77,12 @@ class CategoryDto extends createZodDto(
     claimWindowHours: z.number().int().min(24).max(168).default(48),
   }),
 ) {}
-class ListingSearchQuery extends createZodDto(z.object({ q: z.string().max(80).optional() })) {}
+const LISTING_STATUSES = Object.values(ListingStatus);
+class ListingSearchQuery extends createZodDto(
+  pageQuery(['createdAt', 'pricePaisa', 'viewCount'] as const).extend({
+    status: statusOrAll(LISTING_STATUSES),
+  }),
+) {}
 class TakeDownDto extends createZodDto(z.object({ reason: z.string().trim().min(3).max(300) })) {}
 class CategoryStateDto extends createZodDto(z.object({ isActive: z.boolean() })) {}
 
@@ -168,31 +188,42 @@ export class AdminService {
   }
 
   /** Listings by title or shop handle (any status), newest first. */
-  async listings(q: string) {
-    const term = q.trim();
-    return this.db.listing.findMany({
-      where: term
-        ? {
-            OR: [
-              { title: { contains: term, mode: 'insensitive' } },
-              { seller: { handle: { contains: term.replace(/^@/, '').toLowerCase() } } },
-            ],
-          }
-        : {},
-      orderBy: { createdAt: 'desc' },
-      take: 50,
-      select: {
-        id: true,
-        title: true,
-        status: true,
-        moderationStatus: true,
-        pricePaisa: true,
-        viewCount: true,
-        createdAt: true,
-        images: true,
-        seller: { select: { handle: true } },
-      },
-    });
+  async listings(q: ListingSearchQuery) {
+    const term = q.q?.trim();
+    const base: Prisma.ListingWhereInput = term
+      ? {
+          OR: [
+            { title: ilike(term) },
+            { seller: { handle: { contains: term.replace(/^@/, '').toLowerCase() } } },
+          ],
+        }
+      : {};
+    const where: Prisma.ListingWhereInput =
+      q.status && q.status !== 'all' ? { ...base, status: q.status } : base;
+    const [page, groups] = await Promise.all([
+      paged(
+        this.db.listing.findMany({
+          where,
+          orderBy: [sortBy(q.sort ?? 'createdAt', q.dir), { id: q.dir }],
+          take: q.limit,
+          skip: q.offset,
+          select: {
+            id: true,
+            title: true,
+            status: true,
+            moderationStatus: true,
+            pricePaisa: true,
+            viewCount: true,
+            createdAt: true,
+            images: true,
+            seller: { select: { handle: true } },
+          },
+        }),
+        this.db.listing.count({ where }),
+      ),
+      this.db.listing.groupBy({ by: ['status'], where: base, _count: true }),
+    ]);
+    return { ...page, counts: tally(groups, 'status', LISTING_STATUSES) };
   }
 
   async takeDown(staff: AuthUser, id: string, reason: string, ip: string) {
@@ -321,16 +352,43 @@ export class AdminService {
   }
 
   async auditLog(query: AuditQuery) {
-    const rows = await this.db.auditLog.findMany({
-      where: {
-        ...(query.targetType ? { targetType: query.targetType } : {}),
-        ...(query.targetId ? { targetId: query.targetId } : {}),
-        ...(query.action ? { action: { startsWith: query.action } } : {}),
-        ...(query.before ? { id: { lt: BigInt(query.before) } } : {}),
-      },
-      orderBy: { id: 'desc' },
-      take: query.limit,
-    });
+    const term = query.q?.trim();
+    // Actor name/email matches resolve to ids first (audit_log has no FK to users).
+    const actorMatches = term
+      ? await this.db.user.findMany({
+          where: { OR: [{ email: ilike(term) }, { name: ilike(term) }] },
+          select: { id: true },
+          take: 50,
+        })
+      : [];
+    const where: Prisma.AuditLogWhereInput = {
+      ...(query.targetType ? { targetType: query.targetType } : {}),
+      ...(query.targetId ? { targetId: query.targetId } : {}),
+      ...(query.action ? { action: { startsWith: query.action } } : {}),
+      ...(query.actorId ? { actorUserId: query.actorId } : {}),
+      ...(query.from || query.to
+        ? {
+            at: {
+              ...(query.from ? { gte: nptDay(query.from) } : {}),
+              ...(query.to ? { lt: nptDay(query.to, true) } : {}),
+            },
+          }
+        : {}),
+      ...(term
+        ? {
+            OR: [
+              { action: ilike(term) },
+              { targetType: ilike(term) },
+              { targetId: ilike(term) },
+              ...(actorMatches.length ? [{ actorUserId: { in: actorMatches.map((a) => a.id) } }] : []),
+            ],
+          }
+        : {}),
+    };
+    const { total, items: rows } = await paged(
+      this.db.auditLog.findMany({ where, orderBy: { id: query.dir }, take: query.limit, skip: query.offset }),
+      this.db.auditLog.count({ where }),
+    );
     const actorIds = rows.map((r) => r.actorUserId).filter((id): id is string => Boolean(id));
     const actors = await this.db.user.findMany({
       where: { id: { in: actorIds } },
@@ -338,6 +396,7 @@ export class AdminService {
     });
     const byId = new Map(actors.map((a) => [a.id, a]));
     return {
+      total,
       items: rows.map((r) => ({
         id: Number(r.id),
         action: r.action,
@@ -348,28 +407,39 @@ export class AdminService {
         at: r.at,
         actor: r.actorUserId ? (byId.get(r.actorUserId) ?? { id: r.actorUserId }) : null,
       })),
-      nextBefore: rows.length === query.limit ? Number(rows.at(-1)!.id) : null,
     };
   }
 
-  async searchUsers(q: string) {
-    const users = await this.db.user.findMany({
-      where: {
-        OR: [{ email: { contains: q, mode: 'insensitive' } }, { name: { contains: q, mode: 'insensitive' } }],
-      },
-      take: 25,
-      orderBy: { createdAt: 'desc' },
-      select: {
-        id: true,
-        email: true,
-        name: true,
-        role: true,
-        banned: true,
-        createdAt: true,
-        seller: { select: { handle: true } },
-      },
-    });
-    return users.map(({ role, ...u }) => ({ ...u, roles: parseRoles(role) }));
+  async searchUsers(q: UserSearchQuery) {
+    const term = q.q?.trim();
+    const isStaffRole: Prisma.UserWhereInput = { OR: STAFF_ROLES.map((r) => ({ role: { contains: r } })) };
+    const where: Prisma.UserWhereInput = {
+      ...(term ? { OR: [{ email: ilike(term) }, { name: ilike(term) }] } : {}),
+      ...(q.banned ? { banned: q.banned === 'true' } : {}),
+      ...(q.role === 'user' ? { NOT: isStaffRole } : {}),
+      ...(q.role === 'staff' ? { AND: [isStaffRole] } : {}),
+      // ponytail: role is a comma list; no role name is a substring of another, so contains is exact.
+      ...(q.role && q.role !== 'user' && q.role !== 'staff' ? { role: { contains: q.role } } : {}),
+    };
+    const { total, items } = await paged(
+      this.db.user.findMany({
+        where,
+        orderBy: [sortBy(q.sort ?? 'createdAt', q.dir), { id: q.dir }],
+        take: q.limit,
+        skip: q.offset,
+        select: {
+          id: true,
+          email: true,
+          name: true,
+          role: true,
+          banned: true,
+          createdAt: true,
+          seller: { select: { handle: true } },
+        },
+      }),
+      this.db.user.count({ where }),
+    );
+    return { total, items: items.map(({ role, ...u }) => ({ ...u, roles: parseRoles(role) })) };
   }
 
   /** Admins grant staff roles. Self-changes are blocked so the last admin cannot lock everyone out. */
@@ -416,7 +486,7 @@ export class AdminController {
   @Roles('moderator')
   @Get('listings')
   listings(@Query() q: ListingSearchQuery) {
-    return this.admin.listings(q.q ?? '');
+    return this.admin.listings(q);
   }
 
   @Roles('moderator')
@@ -472,7 +542,7 @@ export class AdminController {
   @Roles('support')
   @Get('users')
   users(@Query() query: UserSearchQuery) {
-    return this.admin.searchUsers(query.q);
+    return this.admin.searchUsers(query);
   }
 
   @Roles('admin')
@@ -487,5 +557,9 @@ export class AdminController {
   }
 }
 
-@Module({ imports: [CatalogModule], controllers: [AdminController], providers: [AdminService] })
+@Module({
+  imports: [CatalogModule, OrdersModule],
+  controllers: [AdminController, AdminOpsController],
+  providers: [AdminService, AdminOpsService],
+})
 export class AdminModule {}

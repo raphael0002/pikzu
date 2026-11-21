@@ -5,4 +5,9 @@
     <color name="pikzu_glow">#9B8CFF</color>
     <color name="pikzu_mist">#EFEAFF</color>
     <color name="pikzu_night">#0C0B10</color>
+    <!-- Split P brand (logo kit) -->
+    <color name="pikzu_black">#0B0B0D</color>
+    <color name="pikzu_graphite">#1C1C21</color>
+    <color name="pikzu_orange">#FF6A1A</color>
+    <color name="pikzu_white">#FFFFFF</color>
 </resources>

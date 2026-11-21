@@ -1,8 +1,9 @@
 import { Injectable, UnprocessableEntityException } from '@nestjs/common';
-import { PrismaClient, type CourierCode } from '@pikzu/db';
+import { PrismaClient } from '@pikzu/db';
 
 export interface DeliveryQuote {
-  courier: CourierCode;
+  courier: string;
+  courierName: string;
   deliveryFeePaisa: number;
   etaDays: number;
   codSupported: boolean;
@@ -10,8 +11,8 @@ export interface DeliveryQuote {
 }
 
 /**
- * Picks the courier and fee for a destination from the courier_zones table
- * (Pathao same-day in the valley, NCM nationwide). Municipality-specific rows win
+ * Picks the courier and fee for a destination from the courier_zones table (all 77
+ * districts: Pathao in the valley, NCM and Upaya nationwide; ops manage couriers and fees). Municipality-specific rows win
  * over the district default; then cheapest, then fastest.
  */
 @Injectable()
@@ -20,7 +21,9 @@ export class DeliveryQuoteService {
 
   async quote(district: string, municipality: string): Promise<DeliveryQuote> {
     const zones = await this.db.courierZone.findMany({
-      where: { district, municipality: { in: [municipality, ''] } },
+      // Only couriers ops have switched on.
+      where: { district, municipality: { in: [municipality, ''] }, partner: { active: true } },
+      include: { partner: { select: { name: true } } },
     });
     const best = zones.sort(
       (a, b) =>
@@ -36,6 +39,7 @@ export class DeliveryQuoteService {
     }
     return {
       courier: best.courier,
+      courierName: best.partner.name,
       deliveryFeePaisa: best.deliveryFeePaisa,
       etaDays: best.etaDays,
       codSupported: best.codSupported,

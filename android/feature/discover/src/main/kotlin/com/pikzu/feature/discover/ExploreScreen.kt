@@ -24,6 +24,9 @@ import androidx.compose.ui.text.style.TextAlign
 import kotlinx.coroutines.flow.distinctUntilChanged
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.LaunchedEffect
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.compose.foundation.lazy.staggeredgrid.rememberLazyStaggeredGridState
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.ui.unit.sp
@@ -395,11 +398,15 @@ private fun ShapeTile(
 @Composable
 private fun BannerCarousel(banners: List<Banner>, onOpen: (Banner) -> Unit) {
     val pager = rememberPagerState(pageCount = { banners.size })
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
     LaunchedEffect(pager, banners.size) {
         if (banners.size < 2) return@LaunchedEffect
-        while (true) {
-            delay(5_000)
-            if (!pager.isScrollInProgress) pager.animateScrollToPage((pager.currentPage + 1) % banners.size)
+        // Only while Explore is on screen (it stays composed behind other tabs).
+        lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            while (true) {
+                delay(5_000)
+                if (!pager.isScrollInProgress) pager.animateScrollToPage((pager.currentPage + 1) % banners.size)
+            }
         }
     }
     Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -412,12 +419,20 @@ private fun BannerCarousel(banners: List<Banner>, onOpen: (Banner) -> Unit) {
             ) {
                 AsyncImage(cldSized(b.imageUrl, 1080), b.title, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
                 Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.55f)))))
-                Column(Modifier.align(Alignment.BottomStart).padding(16.dp)) {
-                    Text(b.title, color = Color.White, style = MaterialTheme.typography.titleLarge, maxLines = 2)
+                // Compact copy: the artwork carries the message; the caption just labels it.
+                Column(Modifier.align(Alignment.BottomStart).padding(horizontal = 14.dp, vertical = 12.dp)) {
+                    Text(
+                        b.title,
+                        color = Color.White,
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                     Text(
                         if (b.sponsor != null) "Sponsored · ${b.sponsor}" else "Promoted",
-                        color = Color.White.copy(alpha = 0.8f),
-                        style = MaterialTheme.typography.labelMedium,
+                        color = Color.White.copy(alpha = 0.75f),
+                        style = MaterialTheme.typography.labelSmall,
+                        maxLines = 1,
                     )
                 }
             }

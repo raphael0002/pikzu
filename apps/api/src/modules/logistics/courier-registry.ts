@@ -1,6 +1,6 @@
 import { Injectable, UnprocessableEntityException } from '@nestjs/common';
 import { NcmAdapter, PathaoAdapter, type CourierAdapter, type FetchLike } from '@pikzu/couriers';
-import type { CourierCode } from '@pikzu/db';
+
 import { AppConfig } from '../../platform/config/config.module.js';
 
 /** Outbound HTTP for couriers (overridden in tests). */
@@ -12,7 +12,7 @@ export class CourierHttp {
 /** Builds the adapters that have credentials. Unconfigured couriers are booked manually. */
 @Injectable()
 export class CourierRegistry {
-  private readonly adapters = new Map<CourierCode, CourierAdapter>();
+  private readonly adapters = new Map<string, CourierAdapter>();
 
   constructor(config: AppConfig, http: CourierHttp) {
     const env = config.env;
@@ -57,11 +57,16 @@ export class CourierRegistry {
     }
   }
 
-  find(courier: CourierCode): CourierAdapter | undefined {
+  /** Codes of couriers booked through their API (the rest are booked by hand). */
+  connected(): string[] {
+    return [...this.adapters.keys()];
+  }
+
+  find(courier: string): CourierAdapter | undefined {
     return this.adapters.get(courier);
   }
 
-  get(courier: CourierCode): CourierAdapter {
+  get(courier: string): CourierAdapter {
     const adapter = this.adapters.get(courier);
     if (!adapter) {
       throw new UnprocessableEntityException({

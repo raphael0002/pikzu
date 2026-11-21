@@ -1,3 +1,4 @@
+import { SettingsService } from '../../platform/settings/settings.service.js';
 import { randomUUID, randomInt } from 'node:crypto';
 import { HashtagService } from './hashtag.service.js';
 import { CloudinaryImages } from '../../platform/storage/cloudinary-images.js';
@@ -71,9 +72,11 @@ export class ListingService {
     private readonly cipher: FieldCipher,
     private readonly images: CloudinaryImages,
     private readonly hashtags: HashtagService,
+    private readonly settings: SettingsService,
   ) {}
 
   async create(user: AuthUser, dto: CreateListingDto) {
+    await this.settings.assertOn('selling');
     const seller = await this.sellers.requireSeller(user);
     if (dto.images) this.images.assertOwned(dto.images, user.id, 'listing');
     const category = await this.categories.getActive(dto.categorySlug);

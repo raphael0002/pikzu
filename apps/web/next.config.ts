@@ -17,7 +17,7 @@ function contentSecurityPolicy(): string {
     "style-src 'self' 'unsafe-inline'",
     `img-src 'self' data: blob: https://res.cloudinary.com https://*.r2.dev https://tiles.openfreemap.org ${media}`,
     `media-src 'self' blob: https://res.cloudinary.com https://*.r2.dev ${media}`,
-    `connect-src 'self' https://api.cloudinary.com https://tiles.openfreemap.org https://*.ingest.sentry.io https://*.ingest.us.sentry.io ${media}${dev ? ' ws:' : ''}`,
+    `connect-src 'self' https://api.cloudinary.com https://*.r2.cloudflarestorage.com ${process.env.NEXT_PUBLIC_UPLOAD_ORIGIN ?? ''} https://tiles.openfreemap.org https://fcmregistrations.googleapis.com https://firebaseinstallations.googleapis.com https://*.ingest.sentry.io https://*.ingest.us.sentry.io ${media}${dev ? ' ws:' : ''}`,
     "font-src 'self' data:",
     "worker-src 'self' blob:",
     "object-src 'none'",
@@ -33,6 +33,13 @@ const config: NextConfig = {
   // Fewer build workers: page-data collection with one worker per core runs out of memory on
   // smaller build machines.
   experimental: { cpus: 4 },
+  // Cloudinary photos go through a custom loader (f_auto,q_auto,w_*); R2 posters are already
+  // WebP renditions and render unoptimized (see components/ui/img.tsx).
+  images: {
+    loader: 'custom',
+    loaderFile: './src/lib/image-loader.ts',
+    remotePatterns: [{ protocol: 'https', hostname: 'res.cloudinary.com' }],
+  },
   async rewrites() {
     return [{ source: '/v1/:path*', destination: `${API_ORIGIN}/v1/:path*` }];
   },

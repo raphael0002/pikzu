@@ -304,6 +304,36 @@ export class FeedService {
     };
   }
 
+  /**
+   * Boosted listings for native Sponsored tiles in web grids: the least-shown running boosts
+   * (optionally in one category), never the viewer's own. The web reports viewable
+   * impressions itself (POST /ads/impressions), so nothing is counted here.
+   */
+  async sponsoredGrid(viewer: AuthUser | undefined, limit: number, category?: string) {
+    const ads = await this.db.boost.findMany({
+      where: {
+        status: 'active',
+        endsAt: { gt: new Date() },
+        listing: {
+          status: 'active',
+          moderationStatus: 'approved',
+          ...(category ? { categorySlug: category } : {}),
+          ...(viewer ? { seller: { userId: { not: viewer.id } } } : {}),
+        },
+      },
+      orderBy: { impressions: 'asc' },
+      distinct: ['listingId'],
+      take: limit,
+      select: { id: true, listingId: true },
+    });
+    const boostOf = new Map(ads.map((a) => [a.listingId, a.id]));
+    const cards = await this.presenter.cards(
+      ads.map((a) => a.listingId),
+      viewer?.id,
+    );
+    return { items: cards.map((c) => ({ ...c, sponsored: true, boostId: boostOf.get(c.id) })) };
+  }
+
   /** Photo search: items whose cover looks like the uploaded photo (CLIP image embeddings). */
   async searchByPhoto(viewer: AuthUser | undefined, base64: string) {
     if (!this.semantic.enabled) {
@@ -585,8 +615,17 @@ export class FeedService {
       // Semantic: "phone for photos" finds a Pixel even without those words (CLIP + pgvector).
       this.semantic.embedQuery(query.q).then((v) => (v ? this.semantic.nearestByText(v, FUSION_DEPTH) : [])),
     ]);
-    const filtered =
-      query.categorySlug || query.city || query.minPricePaisa || query.maxPricePaisa ? [] : meaning;
+    // Semantic neighbours ignore filters: only blend them in when nothing is filtered, so a
+    // chosen size, condition, brand, city, category or price is always honoured.
+    const anyFilter =
+      query.categorySlug ||
+      query.city ||
+      query.size ||
+      query.brand ||
+      query.condition ||
+      query.minPricePaisa !== undefined ||
+      query.maxPricePaisa !== undefined;
+    const filtered = anyFilter ? [] : meaning;
     const fused = rrf([keyword?.ids ?? [], trigram.ids, filtered]);
     return {
       ids: fused.slice(query.offset, query.offset + query.limit),
@@ -659,6 +698,9 @@ export class FeedService {
         ${query.q ? Prisma.sql`AND (l.search_vector @@ websearch_to_tsquery('simple', ${query.q}) OR word_similarity(${query.q}, l.title) >= ${TRIGRAM_MIN})` : Prisma.empty}
         ${query.categorySlug ? Prisma.sql`AND l.category_slug = ${query.categorySlug}` : Prisma.empty}
         ${query.city ? Prisma.sql`AND l.city = ${query.city}` : Prisma.empty}
+        ${query.size ? Prisma.sql`AND l.specs->>'size' = ${query.size}` : Prisma.empty}
+        ${query.brand ? Prisma.sql`AND lower(l.specs->>'brand') = lower(${query.brand})` : Prisma.empty}
+        ${query.condition ? Prisma.sql`AND l.specs->>'condition' = ${query.condition}` : Prisma.empty}
         ${query.minPricePaisa !== undefined ? Prisma.sql`AND l.price_paisa >= ${query.minPricePaisa}` : Prisma.empty}
         ${query.maxPricePaisa !== undefined ? Prisma.sql`AND l.price_paisa <= ${query.maxPricePaisa}` : Prisma.empty}
       ORDER BY ${query.q ? Prisma.sql`greatest(ts_rank(l.search_vector, websearch_to_tsquery('simple', ${query.q})), word_similarity(${query.q}, l.title)) DESC,` : Prisma.empty} l.published_at DESC

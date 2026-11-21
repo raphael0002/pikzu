@@ -40,7 +40,7 @@ export function LegalDocument({
   children?: ReactNode;
 }) {
   const toc = (
-    <ol className="space-y-1 text-sm">
+    <ol className="space-y-1 text-body-m">
       {sections.map((s, i) => (
         <li key={s.title}>
           <a
@@ -62,7 +62,7 @@ export function LegalDocument({
             key={d.href}
             href={d.href}
             aria-current={d.href === current ? 'page' : undefined}
-            className={`tap shrink-0 rounded-full px-4 text-sm ${d.href === current ? 'bg-text text-bg' : 'bg-surface text-muted hover:text-text'}`}
+            className={`press inline-flex h-10 shrink-0 items-center rounded-full px-4 text-title-s ${d.href === current ? 'bg-text text-bg' : 'bg-surface-2 text-muted hover:text-text'}`}
           >
             {d.label}
           </Link>
@@ -70,14 +70,14 @@ export function LegalDocument({
       </nav>
 
       <header className="mb-8 max-w-2xl space-y-2">
-        <h1 className="text-3xl font-bold tracking-tight">{title}</h1>
+        <h1 className="text-headline-l">{title}</h1>
         <p className="leading-relaxed text-muted">{summary}</p>
-        <p className="text-xs text-muted">Last updated {updated}</p>
+        <p className="text-body-s text-muted">Last updated {updated}</p>
       </header>
 
       {sections.length > 0 && (
         <details className="mb-6 rounded-card bg-surface p-4 lg:hidden">
-          <summary className="cursor-pointer text-sm font-medium">On this page</summary>
+          <summary className="cursor-pointer text-title-s">On this page</summary>
           <div className="mt-2">{toc}</div>
         </details>
       )}
@@ -85,14 +85,14 @@ export function LegalDocument({
       <div className={sections.length > 0 ? 'grid gap-10 lg:grid-cols-[220px_1fr]' : ''}>
         <aside className={sections.length > 0 ? 'hidden lg:block' : 'hidden'}>
           <div className="sticky top-6 space-y-2">
-            <p className="px-2 text-xs font-semibold uppercase tracking-wide text-muted">On this page</p>
+            <p className="px-2 text-label uppercase text-muted">On this page</p>
             {toc}
           </div>
         </aside>
         <article className="max-w-2xl space-y-10">
           {sections.map((s, i) => (
             <section key={s.title} id={slug(s.title)} className="scroll-mt-6 space-y-3">
-              <h2 className="text-xl font-semibold">
+              <h2 className="text-title-l">
                 <span className="mr-2 text-muted tabular-nums">{i + 1}.</span>
                 {s.title}
               </h2>
@@ -104,7 +104,7 @@ export function LegalDocument({
             </section>
           ))}
           {children}
-          <p className="border-t border-border pt-6 text-sm text-muted">
+          <p className="border-t border-border pt-6 text-body-m text-muted">
             Questions? Ask us at the{' '}
             <Link className="underline" href="/help">
               help desk

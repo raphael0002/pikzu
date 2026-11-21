@@ -50,6 +50,7 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -73,8 +74,6 @@ import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialShapes
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.SnackbarHost
-import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.toShape
 import androidx.compose.runtime.Composable
@@ -88,10 +87,15 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.ui.draw.blur
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
@@ -103,6 +107,14 @@ import androidx.compose.ui.unit.dp
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleRegistry
+import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.animation.core.updateTransition
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.EnterExitState
+import androidx.compose.animation.AnimatedVisibilityScope
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
@@ -150,8 +162,6 @@ import com.pikzu.feature.feed.FeedScreen
 import com.pikzu.feature.orders.OrderScreen
 import com.pikzu.feature.orders.OrdersScreen
 import com.pikzu.feature.sell.SellScreen
-import dev.chrisbanes.haze.HazeState
-import dev.chrisbanes.haze.hazeSource
 import kotlinx.coroutines.launch
 import kotlinx.serialization.Serializable
 import org.koin.compose.koinInject
@@ -245,15 +255,26 @@ class MainActivity : ComponentActivity() {
         val coldStart = savedInstanceState == null
         setContent {
             PikzuTheme {
-                // The app loads underneath while the logo animation plays, then the splash fades away.
+                // The logo animation plays on its own (composing the feed under it dropped frames); the
+                // app composes behind its last frame, then the splash fades away.
                 var splash by rememberSaveable { mutableStateOf(coldStart) }
+                var showApp by rememberSaveable { mutableStateOf(!coldStart) }
+                LaunchedEffect(showApp) {
+                    if (showApp && splash) {
+                        // Let the app lay out and draw its first frames behind the splash first.
+                        repeat(3) { androidx.compose.runtime.withFrameNanos { } }
+                        splash = false
+                    }
+                }
                 // First run, after the splash: pick interests (full screen), then a hands-on tour on
                 // the real feed (swipe, double-tap, hold, buy). 0 = interests, 1 = tour, 2 = done.
                 var onboarding by rememberSaveable { mutableStateOf(if (OnboardingPrefs.done(this@MainActivity)) 2 else 0) }
                 val api = org.koin.compose.koinInject<com.pikzu.core.network.PikzuApi>()
                 LaunchedEffect(Unit) { OnboardingPrefs.sync(this@MainActivity, api) }
                 Box(Modifier.fillMaxSize()) {
-                    if (onboarding == 0) {
+                    if (!showApp) {
+                        // Nothing heavy until the logo animation is done.
+                    } else if (onboarding == 0) {
                         InterestsOnboarding(api, this@MainActivity, onDone = { onboarding = 1 })
                     } else {
                         FeedCoachHost(
@@ -264,8 +285,10 @@ class MainActivity : ComponentActivity() {
                             },
                         ) { PikzuApp(pending, onHandled = { pending = null }) }
                     }
+                    // eSewa / Khalti inside the app; the wallet's pikzu://payment return is a deep link.
+                    com.pikzu.core.designsystem.PaymentHost(onReturn = { pending = parseDeepLink(it) })
                     AnimatedVisibility(splash, enter = EnterTransition.None, exit = fadeOut(tween(320))) {
-                        PikzuSplash(onFinished = { splash = false })
+                        PikzuSplash(onFinished = { showApp = true })
                     }
                 }
             }
@@ -327,7 +350,8 @@ private fun AnimatedContentTransitionScope<NavBackStackEntry>.motion(pop: Boolea
 
 private val enterMotion: AnimatedContentTransitionScope<NavBackStackEntry>.() -> EnterTransition = {
     when (motion(pop = false)) {
-        NavMotion.FadeThrough -> fadeIn(PikzuMotion.fadeIn(delay = 50))
+        // Tabs switch instantly (TikTok/Instagram): no cross-fade of two full screens.
+        NavMotion.FadeThrough -> EnterTransition.None
         // Nested pages: a short slide + fade (fast, nothing scales from the centre, no black gap).
         NavMotion.SharedAxis -> slideInHorizontally(PikzuMotion.navIn) { it / 5 } + fadeIn(PikzuMotion.navFadeIn)
         NavMotion.SlideUp -> slideInVertically(PikzuMotion.sheetIn) { it }
@@ -338,7 +362,7 @@ private val enterMotion: AnimatedContentTransitionScope<NavBackStackEntry>.() ->
 
 private val exitMotion: AnimatedContentTransitionScope<NavBackStackEntry>.() -> ExitTransition = {
     when (motion(pop = false)) {
-        NavMotion.FadeThrough -> fadeOut(PikzuMotion.fadeOut())
+        NavMotion.FadeThrough -> ExitTransition.None
         NavMotion.SharedAxis -> slideOutHorizontally(PikzuMotion.navIn) { -it / 10 } + fadeOut(PikzuMotion.navFadeIn, targetAlpha = PikzuMotion.COVERED_ALPHA)
         // The screen underneath stays put while the sheet covers it; under a morph it fades away.
         NavMotion.SlideUp -> ExitTransition.KeepUntilTransitionsFinished
@@ -348,7 +372,8 @@ private val exitMotion: AnimatedContentTransitionScope<NavBackStackEntry>.() -> 
 
 private val popEnterMotion: AnimatedContentTransitionScope<NavBackStackEntry>.() -> EnterTransition = {
     when (motion(pop = true)) {
-        NavMotion.FadeThrough -> fadeIn(PikzuMotion.fadeIn(delay = 50))
+        // Tabs switch instantly (TikTok/Instagram): no cross-fade of two full screens.
+        NavMotion.FadeThrough -> EnterTransition.None
         NavMotion.SharedAxis -> slideInHorizontally(PikzuMotion.navBack) { -it / 10 } + fadeIn(PikzuMotion.navFadeBack, initialAlpha = PikzuMotion.COVERED_ALPHA)
         NavMotion.SlideUp -> EnterTransition.None
         NavMotion.Morph -> fadeIn(tween(MORPH_MS))
@@ -357,7 +382,7 @@ private val popEnterMotion: AnimatedContentTransitionScope<NavBackStackEntry>.()
 
 private val popExitMotion: AnimatedContentTransitionScope<NavBackStackEntry>.() -> ExitTransition = {
     when (motion(pop = true)) {
-        NavMotion.FadeThrough -> fadeOut(PikzuMotion.fadeOut())
+        NavMotion.FadeThrough -> ExitTransition.None
         NavMotion.SharedAxis -> slideOutHorizontally(PikzuMotion.navBack) { it / 5 } + fadeOut(PikzuMotion.navFadeBack)
         NavMotion.SlideUp -> slideOutVertically(PikzuMotion.sheetOut) { it }
         NavMotion.Morph -> fadeOut(tween(MORPH_MS, easing = PikzuMotion.ExitEasing)) // shrinks back into the tile
@@ -406,13 +431,11 @@ private inline fun <reified T : Any> NavGraphBuilder.screen(
 @Composable
 fun PikzuApp(pending: DeepLink?, onHandled: () -> Unit) {
     val nav = rememberNavController()
-    val snackbar = remember { SnackbarHostState() }
     val entry by nav.currentBackStackEntryAsState()
     val api: PikzuApi = koinInject()
     val scope = rememberCoroutineScope()
     val destination = entry?.destination
     val onFeed = destination?.hasRoute(FeedRoute::class) == true
-    val haze = remember { HazeState() }
     val chatLive: ChatLive = koinInject()
     val unread by chatLive.unread.collectAsStateWithLifecycle()
     // One live chat stream while the app is on screen; it reconnects by itself.
@@ -443,8 +466,8 @@ fun PikzuApp(pending: DeepLink?, onHandled: () -> Unit) {
     fun boost(listingId: String) {
         scope.launch {
             apiCall { api.boost(listingId, "esewa") }
-                .onSuccess { openCustomTab(tabContext, resolveMediaUrl(it.launchUrl)) }
-                .onFailure { snackbar.showSnackbar(it.userMessage()) }
+                .onSuccess { com.pikzu.core.designsystem.InAppPayment.open(resolveMediaUrl(it.launchUrl)) }
+                .onFailure { com.pikzu.core.designsystem.Toasts.error(it.userMessage()) }
         }
     }
 
@@ -453,7 +476,7 @@ fun PikzuApp(pending: DeepLink?, onHandled: () -> Unit) {
         scope.launch {
             apiCall { api.startConversation(listingId) }
                 .onSuccess { nav.navigate(ThreadRoute(it.id)) }
-                .onFailure { if (it.needsSignIn()) nav.navigate(SignInRoute) else snackbar.showSnackbar(it.userMessage()) }
+                .onFailure { if (it.needsSignIn()) nav.navigate(SignInRoute) else com.pikzu.core.designsystem.Toasts.error(it.userMessage()) }
         }
     }
 
@@ -500,8 +523,8 @@ fun PikzuApp(pending: DeepLink?, onHandled: () -> Unit) {
         open(link)
         if (link is DeepLink.Order) {
             when (link.paymentResult) {
-                "success" -> snackbar.showSnackbar("Payment received. Pikzu is holding it until delivery.")
-                "failed", "cancelled" -> snackbar.showSnackbar("Payment didn't go through. You can try again from the order.")
+                "success" -> com.pikzu.core.designsystem.Toasts.success("Payment received. Pikzu is holding it until delivery.")
+                "failed", "cancelled" -> com.pikzu.core.designsystem.Toasts.error("Payment didn't go through. You can try again from the order.")
             }
         }
         onHandled()
@@ -512,14 +535,98 @@ fun PikzuApp(pending: DeepLink?, onHandled: () -> Unit) {
     val signIn: () -> Unit = { nav.navigate(SignInRoute) }
     val openListing: (String, String?) -> Unit = { id, key -> nav.navigate(ListingRoute(id, key)) }
     val openShop: (String) -> Unit = { nav.navigate(ShopRoute(it)) }
+    /** Banner / announcement links: "#tag", "category:<slug>", "@handle", https, or a web path. */
+    val openLink: (String) -> Unit = { link ->
+        when {
+            link.startsWith("#") -> nav.navigate(SearchRoute(query = link))
+            link.startsWith("category:") -> nav.navigate(SearchRoute(link.removePrefix("category:")))
+            link.startsWith("@") -> nav.navigate(ShopRoute(link.removePrefix("@")))
+            link.startsWith("/@") -> nav.navigate(ShopRoute(link.removePrefix("/@").substringBefore('/')))
+            link.startsWith("https://") -> openCustomTab(tabContext, link)
+            link.startsWith("/") && !link.startsWith("//") ->
+                openCustomTab(tabContext, com.pikzu.core.network.BuildConfig.WEB_URL.trimEnd('/') + link)
+        }
+    }
 
-    Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+    // The feed lives outside the NavHost. Navigation disposes hidden destinations, so every return
+    // to Home rebuilt the pager, the video surface and three clip pages in one frame (the lag).
+    // Kept alive here, it is only hidden: not drawn, not touchable, player paused. It shows while
+    // the Home entry is on screen, including under a page sliding in or out.
+    val visibleEntries by nav.visibleEntries.collectAsStateWithLifecycle()
+    fun tabOnTop(route: Any) = destination?.hasRoute(route::class) == true
+    // On a tab switch the NavHost keeps both tab entries "visible" for its transition, so both
+    // kept tabs were placed at once: the later one (You) drew over the earlier one (Explore) and
+    // took its taps. Between tabs only the destination shows (instant, like the system tab bar);
+    // under a page sliding in or out (listing, chat…) the tab below stays visible.
+    val onTab = selectedTab >= 0
+    fun tabShown(route: Any) =
+        tabOnTop(route) || (!onTab && visibleEntries.any { it.destination.hasRoute(route::class) })
+    val feedShown = tabShown(FeedRoute)
+
+    // Explore, Inbox and You work the same way: composed on first visit, then kept (see KeptTab).
+
+    // Announcement deck up: the whole app blurs behind it (Android 12+; older phones keep the scrim).
+    val behindBlur by animateDpAsState(if (AnnouncementOverlay.showing) 14.dp else 0.dp, tween(260), label = "annBlur")
+    Box(
+        Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+            .then(if (behindBlur > 0.dp) Modifier.blur(behindBlur) else Modifier),
+    ) {
+        Box(Modifier.fillMaxSize().graphicsLayer { alpha = if (feedShown) 1f else 0f }) {
+            FeedScreen(
+                onBuy = { nav.navigate(CheckoutRoute(it)) },
+                onMessage = ::startChat,
+                onOpenListing = { sheetCard = it },
+                onOpenShop = openShop,
+                onSearch = { nav.navigate(SearchRoute()) },
+                onSignIn = signIn,
+                onNearbyMap = { nav.navigate(NearbyMapRoute) },
+                onShareToChat = { chatShare = it },
+                onTag = { nav.navigate(SearchRoute(query = "#$it")) },
+                refreshSignal = feedRefresh,
+                visible = feedShown,
+            )
+            // Pages paint over the feed but don't all consume touches: taps that fall through stop here.
+            if (!feedShown) Box(Modifier.fillMaxSize().pointerInput(Unit) {})
+        }
         SharedTransitionLayout {
             CompositionLocalProvider(LocalSharedTransitionScope provides this) {
+              Box(Modifier.fillMaxSize()) {
+                KeptTab(tabShown(ExploreRoute), tabOnTop(ExploreRoute)) {
+                    ExploreScreen(
+                        onSearch = { nav.navigate(SearchRoute(it)) },
+                        onOpenListing = openListing,
+                        onNotifications = { nav.navigate(NotificationsRoute) },
+                        onFilters = { nav.navigate(SearchRoute(openFilters = true)) },
+                        onNearby = { nav.navigate(NearbyMapRoute) },
+                        onSignIn = signIn,
+                        refreshSignal = tabRefresh[1],
+                        onQuery = { nav.navigate(SearchRoute(query = it)) },
+                        onLink = openLink,
+                    )
+                }
+                KeptTab(tabShown(InboxRoute), tabOnTop(InboxRoute)) {
+                    InboxScreen(onOpen = { nav.navigate(ThreadRoute(it)) }, onSignIn = signIn, refreshSignal = tabRefresh[2])
+                }
+                KeptTab(tabShown(ProfileRoute), tabOnTop(ProfileRoute)) {
+                    ProfileScreen(
+                        refreshSignal = tabRefresh[3],
+                        onHelpDesk = { nav.navigate(HelpDeskRoute()) },
+                        onSignIn = signIn,
+                        onOrders = { nav.navigate(OrdersRoute) },
+                        onSaved = { nav.navigate(SavedRoute) },
+                        onNotifications = { nav.navigate(NotificationsRoute) },
+                        onInbox = { nav.openTab(InboxRoute) },
+                        onSellerHub = { nav.navigate(SellerHubRoute) },
+                        onShop = openShop,
+                        onSell = { nav.navigate(SellRoute) },
+                    )
+                }
                 NavHost(
                     nav,
                     startDestination = FeedRoute,
-                    modifier = Modifier.fillMaxSize().hazeSource(haze),
+                    modifier = Modifier.fillMaxSize(),
                     enterTransition = enterMotion,
                     exitTransition = exitMotion,
                     popEnterTransition = popEnterMotion,
@@ -527,56 +634,13 @@ fun PikzuApp(pending: DeepLink?, onHandled: () -> Unit) {
                     predictivePopEnterTransition = predictivePopEnterMotion,
                     predictivePopExitTransition = predictivePopExitMotion,
                 ) {
-                    screen<FeedRoute> {
-                        FeedScreen(
-                            onBuy = { nav.navigate(CheckoutRoute(it)) },
-                            onMessage = ::startChat,
-                            onOpenListing = { sheetCard = it },
-                            onOpenShop = openShop,
-                            onSearch = { nav.navigate(SearchRoute()) },
-                            onSignIn = signIn,
-                            onNearbyMap = { nav.navigate(NearbyMapRoute) },
-                            onShareToChat = { chatShare = it },
-                            onTag = { nav.navigate(SearchRoute(query = "#$it")) },
-                            refreshSignal = feedRefresh,
-                        )
-                    }
+                    // Transparent: the live feed underneath shows through (see above).
+                    screen<FeedRoute>(opaque = false) {}
                     screen<NearbyMapRoute> { NearbyMapScreen(onBack = back, onOpenListing = { sheetCard = it }) }
-                    screen<ExploreRoute> {
-                        ExploreScreen(
-                            onSearch = { nav.navigate(SearchRoute(it)) },
-                            onOpenListing = openListing,
-                            onNotifications = { nav.navigate(NotificationsRoute) },
-                            onFilters = { nav.navigate(SearchRoute(openFilters = true)) },
-                            onNearby = { nav.navigate(NearbyMapRoute) },
-                            onSignIn = signIn,
-                            refreshSignal = tabRefresh[1],
-                            onQuery = { nav.navigate(SearchRoute(query = it)) },
-                            onLink = { link ->
-                                when {
-                                    link.startsWith("#") -> nav.navigate(SearchRoute(query = link))
-                                    link.startsWith("category:") -> nav.navigate(SearchRoute(link.removePrefix("category:")))
-                                    link.startsWith("@") -> nav.navigate(ShopRoute(link.removePrefix("@")))
-                                    link.startsWith("https://") -> openCustomTab(tabContext, link)
-                                }
-                            },
-                        )
-                    }
-                    screen<InboxRoute> { InboxScreen(onOpen = { nav.navigate(ThreadRoute(it)) }, onSignIn = signIn, refreshSignal = tabRefresh[2]) }
-                    screen<ProfileRoute> {
-                        ProfileScreen(
-                            refreshSignal = tabRefresh[3],
-                            onHelpDesk = { nav.navigate(HelpDeskRoute()) },
-                            onSignIn = signIn,
-                            onOrders = { nav.navigate(OrdersRoute) },
-                            onSaved = { nav.navigate(SavedRoute) },
-                            onNotifications = { nav.navigate(NotificationsRoute) },
-                            onInbox = { nav.openTab(InboxRoute) },
-                            onSellerHub = { nav.navigate(SellerHubRoute) },
-                            onShop = openShop,
-                            onSell = { nav.navigate(SellRoute) },
-                        )
-                    }
+                    // Tabs live outside the NavHost (KeptTab above); these only drive back stack and motion.
+                    screen<ExploreRoute>(opaque = false) {}
+                    screen<InboxRoute>(opaque = false) {}
+                    screen<ProfileRoute>(opaque = false) {}
                     screen<SearchRoute> { e ->
                         val route = e.toRoute<SearchRoute>()
                         SearchScreen(route.category, onBack = back, onOpenListing = openListing, openFilters = route.openFilters, initialQuery = route.query, onOpenShop = openShop)
@@ -646,6 +710,7 @@ fun PikzuApp(pending: DeepLink?, onHandled: () -> Unit) {
                         )
                     }
                 }
+              }
             }
         }
 
@@ -656,7 +721,6 @@ fun PikzuApp(pending: DeepLink?, onHandled: () -> Unit) {
             exit = slideOutVertically(PikzuMotion.sheetOut) { it } + fadeOut(PikzuMotion.fadeOut()),
         ) {
             AcrylicNavBar(
-                haze = haze,
                 dark = onFeed || dark,
                 selected = selectedTab,
                 inboxUnread = unread,
@@ -696,34 +760,112 @@ fun PikzuApp(pending: DeepLink?, onHandled: () -> Unit) {
                 onSubmit = { ids, amount -> sendOffer(card, ids, amount) },
             )
         }
-        SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 100.dp))
+        AnnouncementHost(
+            api = api,
+            quiet = destination?.let { it.hasRoute(CheckoutRoute::class) || it.hasRoute(SignInRoute::class) || it.hasRoute(SellRoute::class) } == true,
+            onLink = openLink,
+        )
+        com.pikzu.core.designsystem.ToastHost(Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 100.dp))
     }
 }
+
+/**
+ * A tab screen kept composed after its first visit. Navigation disposes destinations it hides, so
+ * every visit used to rebuild the whole screen in one frame (~150 ms on Explore). Hidden here, it
+ * is not placed (not drawn, not touchable), and its lifecycle drops to CREATED: lifecycle-aware collectors
+ * and loops pause, ON_RESUME refreshes run on return, as they did inside the NavHost.
+ *
+ * It also stands in for the NavHost's AnimatedVisibilityScope, so its tiles still morph into the
+ * listing page (container transform) and back.
+ */
+@Composable
+private fun KeptTab(shown: Boolean, onTop: Boolean, content: @Composable () -> Unit) {
+    val visited = remember { mutableStateOf(false) }
+    if (shown && !visited.value) visited.value = true
+    if (!visited.value) return
+    val tx = updateTransition(if (onTop) EnterExitState.Visible else EnterExitState.PostExit, label = "keptTab")
+    // Holds the transition open as long as the morph runs (the NavHost side lasts MORPH_MS too).
+    tx.animateFloat({ tween(MORPH_MS) }, label = "keptTabHold") { if (it == EnterExitState.Visible) 1f else 0f }
+    val scope = remember(tx) { object : AnimatedVisibilityScope { override val transition = tx } }
+    val lifecycle = rememberGatedLifecycle(shown)
+    // Hidden = measured but not placed: kept composed, but not drawn and not hit-tested, so a
+    // hidden tab never swallows touches meant for the one on screen.
+    Layout(
+        content = { CompositionLocalProvider(LocalNavAnimatedScope provides scope, LocalLifecycleOwner provides lifecycle) { content() } },
+        modifier = Modifier.fillMaxSize(),
+    ) { measurables, constraints ->
+        val placeables = measurables.map { it.measure(constraints) }
+        layout(constraints.maxWidth, constraints.maxHeight) { if (shown) placeables.forEach { it.place(0, 0) } }
+    }
+}
+
+/** The activity's lifecycle, capped at CREATED while [active] is false. */
+@Composable
+private fun rememberGatedLifecycle(active: Boolean): LifecycleOwner {
+    val parent = LocalLifecycleOwner.current
+    val owner = remember { GatedLifecycleOwner() }
+    DisposableEffect(parent) {
+        val observer = LifecycleEventObserver { source, _ -> owner.parent = source.lifecycle.currentState }
+        parent.lifecycle.addObserver(observer)
+        onDispose { parent.lifecycle.removeObserver(observer) }
+    }
+    SideEffect { owner.active = active }
+    return owner
+}
+
+private class GatedLifecycleOwner : LifecycleOwner {
+    private val registry = LifecycleRegistry(this)
+    override val lifecycle: Lifecycle get() = registry
+    var parent = Lifecycle.State.INITIALIZED
+        set(value) { field = value; sync() }
+    var active = false
+        set(value) { field = value; sync() }
+
+    private fun sync() {
+        val target = if (active) parent else minOf(parent, Lifecycle.State.CREATED)
+        val now = registry.currentState
+        // A registry can't come back from DESTROYED, nor be destroyed before it was created.
+        if (now == Lifecycle.State.DESTROYED || (now == Lifecycle.State.INITIALIZED && target == Lifecycle.State.DESTROYED)) return
+        registry.currentState = target
+    }
+}
+
+/** Pikzu Graphite (logo kit): reads on video, dark and light pages. */
+private val NavBarColor = Color(0xFF1C1C21)
 
 /** Icon-only tab width (24 dp icon + 14 dp each side); the selected tab grows past it. */
 private val NavCollapsed = 52.dp
 
 /**
- * Floating acrylic navigation (One UI blur / Windows Acrylic), Material 3 Expressive: the selected
+ * Floating solid-graphite navigation, Material 3 Expressive: the selected
  * tab grows into a Marigold pill that reveals its label on a bouncy spring, the others shrink to
  * icons. Widths change in the layout pass and the label fades on the GPU layer, so a switch never
  * recomposes the screen. Dark over the video feed. Sell is the cookie FAB.
  */
 @Composable
-private fun AcrylicNavBar(haze: HazeState, dark: Boolean, selected: Int, inboxUnread: Int, onTab: (Int) -> Unit, onSell: () -> Unit) {
+private fun AcrylicNavBar(dark: Boolean, selected: Int, inboxUnread: Int, onTab: (Int) -> Unit, onSell: () -> Unit) {
     val pill = RoundedCornerShape(percent = 50)
     val fabShape = MaterialShapes.Cookie9Sided.toShape()
-    val ink = if (dark) Color.White else PikzuTokens.Ink
+    // Solid dark bar on every screen (feed video and light pages alike): white ink, hairline edge.
+    val ink = Color.White
     val view = LocalView.current
     Row(
-        Modifier.navigationBarsPadding().padding(bottom = 4.dp),
+        Modifier
+            .navigationBarsPadding()
+            .padding(bottom = 4.dp)
+            // The bar floats over pages: taps on its padding and the gaps between items must stop
+            // here, or they reach the listing scrolled underneath (tile opened by a missed tab tap).
+            .pointerInput(Unit) { detectTapGestures { } },
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         Row(
             Modifier
-                .shadow(18.dp, pill, ambientColor = Color.Black, spotColor = Color.Black)
-                .acrylic(haze, dark, pill)
+                // Own layer, no shadow: the row's width animates on a tab switch and a shadow
+                // outline would be rebuilt every frame (that was the stutter).
+                .graphicsLayer { shape = pill; clip = true }
+                .background(NavBarColor)
+                .border(1.dp, Color.White.copy(alpha = 0.08f), pill)
                 .padding(6.dp),
             horizontalArrangement = Arrangement.spacedBy(2.dp),
         ) {

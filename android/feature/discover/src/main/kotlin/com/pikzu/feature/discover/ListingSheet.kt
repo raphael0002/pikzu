@@ -143,7 +143,7 @@ fun ListingSheet(
 /** Offer · Ask · Buy (the one loud action). Shared by the sheet and the listing page. */
 @Composable
 internal fun ListingActions(card: ListingCard, onBuy: () -> Unit, onMessage: () -> Unit, onOffer: () -> Unit, modifier: Modifier = Modifier) {
-    val active = card.status == "active"
+    val active = card.status == "active" || card.pendingOrderId != null
     // Two rows so the all-in price on Buy is never truncated on small phones.
     Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {

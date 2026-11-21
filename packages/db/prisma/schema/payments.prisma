@@ -104,7 +104,7 @@ model Payout {
 
 model CodRemittance {
   id              String              @id @default(uuid(7)) @db.Uuid
-  courier         CourierCode
+  courier         String
   reference       String
   remittedPaisa   BigInt              @map("remitted_paisa")
   deductionsPaisa BigInt              @map("deductions_paisa")

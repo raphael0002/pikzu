@@ -5,8 +5,9 @@ import {
   UnprocessableEntityException,
 } from '@nestjs/common';
 import { isStaff } from '@pikzu/contracts';
-import { PrismaClient, type Prisma } from '@pikzu/db';
+import { DisputeStatus, PrismaClient, type Prisma } from '@pikzu/db';
 import { AuditService } from '../../platform/audit/audit.service.js';
+import { sortBy, tally, type PageInput } from '../../platform/http/paging.js';
 import { Outbox } from '../../platform/outbox/outbox.js';
 import { StorageService } from '../../platform/storage/storage.service.js';
 import type { AuthUser } from '../identity/decorators.js';
@@ -18,6 +19,7 @@ const DECISION_DAYS = 15;
 const MAX_OPEN_CLAIMS = 3;
 
 export const DISPUTE_DECIDED = 'dispute.decided';
+export const DISPUTE_STATUSES = Object.values(DisputeStatus);
 
 type DisputeWithOrder = Prisma.DisputeGetPayload<{
   include: {
@@ -127,24 +129,51 @@ export class DisputeService {
     return this.present(dispute);
   }
 
-  async queue() {
-    const disputes = await this.db.dispute.findMany({
-      where: { status: { in: ['open', 'under_review'] } },
-      orderBy: { deadlineAt: 'asc' },
-      take: 100,
-      include: {
-        order: {
-          select: {
-            id: true,
-            number: true,
-            buyerUserId: true,
-            totalPaisa: true,
-            seller: { select: { id: true, userId: true, handle: true } },
+  /** Default: the open queue (open + under review), nearest deadline first. `status=all` adds decided ones. */
+  async list(q: PageInput<'createdAt' | 'deadlineAt'> & { status?: DisputeStatus | 'all' | undefined }) {
+    const term = q.q?.trim();
+    const base: Prisma.DisputeWhereInput = term
+      ? {
+          order: {
+            OR: [
+              { number: term.toUpperCase().replace(/^#/, '') },
+              { seller: { handle: { contains: term.replace(/^@/, '').toLowerCase() } } },
+            ],
+          },
+        }
+      : {};
+    const where: Prisma.DisputeWhereInput = {
+      ...base,
+      ...(q.status === 'all'
+        ? {}
+        : { status: q.status ?? { in: [DisputeStatus.open, DisputeStatus.under_review] } }),
+    };
+    const [disputes, total, groups] = await Promise.all([
+      this.db.dispute.findMany({
+        where,
+        orderBy: q.sort ? [sortBy(q.sort, q.dir), { id: q.dir }] : { deadlineAt: 'asc' },
+        take: q.limit,
+        skip: q.offset,
+        include: {
+          order: {
+            select: {
+              id: true,
+              number: true,
+              buyerUserId: true,
+              totalPaisa: true,
+              seller: { select: { id: true, userId: true, handle: true } },
+            },
           },
         },
-      },
-    });
-    return Promise.all(disputes.map((d) => this.present(d)));
+      }),
+      this.db.dispute.count({ where }),
+      this.db.dispute.groupBy({ by: ['status'], where: base, _count: true }),
+    ]);
+    return {
+      total,
+      items: await Promise.all(disputes.map((d) => this.present(d))),
+      counts: tally(groups, 'status', DISPUTE_STATUSES),
+    };
   }
 
   async decide(staff: AuthUser, disputeId: string, outcome: 'refund' | 'release', note: string, ip?: string) {

@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type { PrismaClient } from '@pikzu/db';
 import { betterAuth } from 'better-auth';
 import { prismaAdapter } from 'better-auth/adapters/prisma';
+import { APIError } from 'better-auth/api';
 import { emailOTP, admin, bearer, haveIBeenPwned } from 'better-auth/plugins';
 import type { Redis } from 'ioredis';
 import type { AppConfig } from '../../platform/config/config.module.js';
@@ -99,7 +100,8 @@ export function createAuth({ config, db, redis, mailer }: AuthDeps) {
       cookieCache: { enabled: false },
     },
     rateLimit: {
-      enabled: true,
+      // Off only for local development with RATE_LIMIT_ALLOW_LOCAL (refused in production).
+      enabled: !env.RATE_LIMIT_ALLOW_LOCAL,
       storage: 'secondary-storage',
       window: 60,
       max: 100,
@@ -124,6 +126,16 @@ export function createAuth({ config, db, redis, mailer }: AuthDeps) {
     databaseHooks: {
       user: {
         create: {
+          // Admin switch (platform_settings "signups"): pauses new accounts, email and Google alike.
+          before: async () => {
+            const row = await db.platformSetting.findUnique({ where: { key: 'signups' } });
+            if (row?.value === false) {
+              throw new APIError('FORBIDDEN', {
+                message: 'New sign-ups are paused for a short while. Please try again later.',
+                code: 'SERVICE_PAUSED',
+              });
+            }
+          },
           after: async (user) => {
             await db.buyerProfile.upsert({
               where: { userId: user.id },

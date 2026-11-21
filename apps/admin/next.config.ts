@@ -17,7 +17,7 @@ function contentSecurityPolicy(): string {
     "style-src 'self' 'unsafe-inline'",
     `img-src 'self' data: blob: https://res.cloudinary.com https://*.r2.dev https://tiles.openfreemap.org ${media}`,
     `media-src 'self' blob: https://res.cloudinary.com https://*.r2.dev ${media}`,
-    `connect-src 'self' https://tiles.openfreemap.org https://*.ingest.sentry.io https://*.ingest.us.sentry.io ${media}${dev ? ' ws:' : ''}`,
+    `connect-src 'self' https://api.cloudinary.com https://tiles.openfreemap.org https://*.ingest.sentry.io https://*.ingest.us.sentry.io ${media}${dev ? ' ws:' : ''}`,
     "font-src 'self' data:",
     "worker-src 'self' blob:",
     "object-src 'none'",

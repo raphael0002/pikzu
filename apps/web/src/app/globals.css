@@ -1,47 +1,410 @@
 @import 'tailwindcss';
 @import '@pikzu/design-tokens/tokens.css';
 
-/* Design tokens → Tailwind utilities (bg-surface, text-muted, rounded-card, …). */
+/* Class-based dark mode: <html class="dark"> is set before paint by the theme script. */
+@custom-variant dark (&:where(.dark, .dark *, .force-dark, .force-dark *));
+
+/*
+ * Semantic colours. Light is the browsing default; `.dark` (system or user choice) and
+ * `.force-dark` (feed, video stage, full-screen player: always dark, as on Android) swap them.
+ * Every value comes from packages/design-tokens.
+ */
+:root {
+  --c-bg: var(--pz-color-light-bg);
+  --c-surface: var(--pz-color-light-surface);
+  --c-surface-2: var(--pz-color-light-surface-2);
+  --c-surface-3: var(--pz-color-light-surface-3);
+  --c-border: var(--pz-color-light-border);
+  --c-border-strong: var(--pz-color-light-border-strong);
+  --c-acrylic: color-mix(in srgb, var(--pz-color-light-acrylic) 72%, transparent);
+  --c-text: var(--pz-color-light-text);
+  --c-muted: var(--pz-color-light-text-muted);
+  --c-primary: var(--pz-color-ink);
+  --c-secondary: var(--pz-color-light-secondary);
+  --c-protected: var(--pz-color-light-protected);
+  --c-progress: var(--pz-color-light-progress);
+  --c-danger: var(--pz-color-light-danger);
+  --c-sale: var(--pz-color-light-sale);
+  --c-heart: var(--pz-color-light-heart);
+  --e1: 0 1px 2px rgb(20 20 22 / 0.06);
+  --e2: 0 8px 24px rgb(20 20 22 / 0.1);
+  --e3: 0 24px 64px rgb(20 20 22 / 0.18);
+  color-scheme: light;
+}
+
+.dark,
+.force-dark {
+  --c-bg: var(--pz-color-bg);
+  --c-surface: var(--pz-color-surface);
+  --c-surface-2: var(--pz-color-surface-2);
+  --c-surface-3: var(--pz-color-surface-3);
+  --c-border: var(--pz-color-border);
+  --c-border-strong: var(--pz-color-border-strong);
+  --c-acrylic: color-mix(in srgb, var(--pz-color-acrylic) 72%, transparent);
+  --c-text: var(--pz-color-text);
+  --c-muted: var(--pz-color-text-muted);
+  --c-primary: var(--pz-color-text);
+  --c-secondary: var(--pz-color-secondary);
+  --c-protected: var(--pz-color-protected);
+  --c-progress: var(--pz-color-progress);
+  --c-danger: var(--pz-color-danger);
+  --c-sale: var(--pz-color-sale);
+  --c-heart: var(--pz-color-heart);
+  /* No shadows on dark: surfaces separate by tone. */
+  --e1: 0 0 #0000;
+  --e2: 0 0 #0000;
+  --e3: 0 0 #0000;
+  color-scheme: dark;
+}
+.force-dark {
+  background-color: var(--c-bg);
+  color: var(--c-text);
+}
+
+/* Tokens → Tailwind utilities (bg-surface, text-muted, rounded-tile, text-headline-m, …). */
 @theme inline {
-  --color-bg: var(--pz-color-bg);
-  --color-surface: var(--pz-color-surface);
-  --color-surface-2: var(--pz-color-surface-2);
-  --color-border: var(--pz-color-border);
-  --color-text: var(--pz-color-text);
-  --color-muted: var(--pz-color-text-muted);
+  --color-bg: var(--c-bg);
+  --color-surface: var(--c-surface);
+  --color-surface-2: var(--c-surface-2);
+  --color-surface-3: var(--c-surface-3);
+  --color-border: var(--c-border);
+  --color-border-strong: var(--c-border-strong);
+  --color-acrylic: var(--c-acrylic);
+  --color-text: var(--c-text);
+  --color-muted: var(--c-muted);
+  --color-primary: var(--c-primary);
+  --color-secondary: var(--c-secondary);
+  --color-protected: var(--c-protected);
+  --color-progress: var(--c-progress);
+  --color-danger: var(--c-danger);
+  --color-sale: var(--c-sale);
+  --color-heart: var(--c-heart);
   --color-accent: var(--pz-color-accent);
   --color-accent-ink: var(--pz-color-accent-ink);
-  --color-protected: var(--pz-color-protected);
-  --color-progress: var(--pz-color-progress);
-  --color-danger: var(--pz-color-danger);
+  --color-ink: var(--pz-color-ink);
   --color-scrim: var(--pz-color-scrim);
-  --radius-card: var(--pz-radius-card);
-  --font-sans: var(--font-inter), var(--font-devanagari), system-ui, sans-serif;
+  --color-glass: var(--pz-color-glass);
+  --color-glass-rim: var(--pz-color-glass-rim);
+  --color-chat-own: var(--pz-color-chat-own);
+  --color-map-pin: var(--pz-color-map-pin);
+  --color-lilac: var(--pz-color-prism-lilac);
+  --color-pink: var(--pz-color-prism-pink);
+  --color-sky: var(--pz-color-prism-sky);
+  --color-violet: var(--pz-color-prism-violet);
+
+  /* Web uses a tighter radius scale than the app (cleaner on large screens): controls 8,
+     media 10, cards 12, sheets 16. Pills stay for avatars, badges and icon buttons only. */
+  --radius-sm: 6px;
+  --radius-md: 8px;
+  --radius-lg: 8px;
+  --radius-xl: 10px;
+  --radius-2xl: 12px;
+  --radius-3xl: 16px;
+  --radius-photo: 10px;
+  --radius-tile: 10px;
+  --radius-card: 12px;
+  --radius-sheet: 16px;
+
+  --shadow-e1: var(--e1);
+  --shadow-e2: var(--e2);
+  --shadow-e3: var(--e3);
+
+  --ease-enter: var(--pz-ease-enter);
+  --ease-exit: var(--pz-ease-exit);
+
+  --font-sans: var(--font-rethink), var(--font-devanagari), system-ui, sans-serif;
+
+  /* Type scale (§4.3). Headlines step down a level on phones, fluidly. */
+  --text-display-l: clamp(var(--pz-type-display-m-size), 3.2vw + 24px, var(--pz-type-display-l-size));
+  --text-display-l--line-height: var(--pz-type-display-l-lh);
+  --text-display-l--font-weight: var(--pz-type-display-l-weight);
+  --text-display-l--letter-spacing: var(--pz-type-display-l-track);
+  --text-display-m: clamp(var(--pz-type-headline-l-size), 2.4vw + 20px, var(--pz-type-display-m-size));
+  --text-display-m--line-height: var(--pz-type-display-m-lh);
+  --text-display-m--font-weight: var(--pz-type-display-m-weight);
+  --text-display-m--letter-spacing: var(--pz-type-display-m-track);
+  --text-headline-l: clamp(var(--pz-type-headline-m-size), 0.8vw + 22px, var(--pz-type-headline-l-size));
+  --text-headline-l--line-height: var(--pz-type-headline-l-lh);
+  --text-headline-l--font-weight: var(--pz-type-headline-l-weight);
+  --text-headline-l--letter-spacing: var(--pz-type-headline-l-track);
+  --text-headline-m: clamp(var(--pz-type-headline-s-size), 0.8vw + 18px, var(--pz-type-headline-m-size));
+  --text-headline-m--line-height: var(--pz-type-headline-m-lh);
+  --text-headline-m--font-weight: var(--pz-type-headline-m-weight);
+  --text-headline-m--letter-spacing: var(--pz-type-headline-m-track);
+  --text-headline-s: clamp(var(--pz-type-title-l-size), 0.8vw + 14px, var(--pz-type-headline-s-size));
+  --text-headline-s--line-height: var(--pz-type-headline-s-lh);
+  --text-headline-s--font-weight: var(--pz-type-headline-s-weight);
+  --text-title-l: var(--pz-type-title-l-size);
+  --text-title-l--line-height: var(--pz-type-title-l-lh);
+  --text-title-l--font-weight: var(--pz-type-title-l-weight);
+  --text-title-m: var(--pz-type-title-m-size);
+  --text-title-m--line-height: var(--pz-type-title-m-lh);
+  --text-title-m--font-weight: var(--pz-type-title-m-weight);
+  --text-title-s: var(--pz-type-title-s-size);
+  --text-title-s--line-height: var(--pz-type-title-s-lh);
+  --text-title-s--font-weight: var(--pz-type-title-s-weight);
+  --text-body-l: var(--pz-type-body-l-size);
+  --text-body-l--line-height: var(--pz-type-body-l-lh);
+  --text-body-m: var(--pz-type-body-m-size);
+  --text-body-m--line-height: var(--pz-type-body-m-lh);
+  --text-body-s: var(--pz-type-body-s-size);
+  --text-body-s--line-height: var(--pz-type-body-s-lh);
+  --text-label: var(--pz-type-label-size);
+  --text-label--line-height: var(--pz-type-label-lh);
+  --text-label--font-weight: var(--pz-type-label-weight);
+  --text-label--letter-spacing: var(--pz-type-label-track);
+
+  --animate-fade-in: fade-in var(--pz-dur-fade-in) var(--pz-ease-enter) both;
+  --animate-rise-in: rise-in var(--pz-spring-page-dur) var(--pz-spring-page) both;
+  --animate-scale-in: scale-in var(--pz-spring-sheet-dur) var(--pz-spring-sheet) both;
+  --animate-sheet-up: sheet-up var(--pz-spring-sheet-dur) var(--pz-spring-sheet) both;
+  --animate-heart-pop: heart-pop var(--pz-spring-heart-dur) var(--pz-spring-heart) both;
+  --animate-shimmer: shimmer 1.4s linear infinite;
+  --animate-spin-slow: spin 24s linear infinite;
+  --animate-pulse-ring: pulse-ring 1.6s var(--pz-ease-enter) infinite;
+  --animate-ann-in: ann-in 520ms var(--pz-spring-sheet) both;
 }
 
-html {
-  color-scheme: dark;
-  background: var(--pz-color-bg);
-  color: var(--pz-color-text);
-  font-size: var(--pz-text-body-min);
-  -webkit-tap-highlight-color: transparent;
+@keyframes fade-in {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes rise-in {
+  from {
+    opacity: 0;
+    transform: translateY(14px);
+  }
+}
+@keyframes scale-in {
+  from {
+    opacity: 0;
+    transform: scale(0.94);
+  }
+}
+@keyframes sheet-up {
+  from {
+    transform: translateY(100%);
+  }
+}
+@keyframes heart-pop {
+  0% {
+    transform: scale(0.4);
+    opacity: 0;
+  }
+  45% {
+    transform: scale(1.35);
+    opacity: 1;
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+@keyframes heart-burst {
+  0% {
+    transform: translate(-50%, -50%) scale(0.3) rotate(var(--r, 0deg));
+    opacity: 0;
+  }
+  30% {
+    transform: translate(-50%, -50%) scale(1.35) rotate(var(--r, 0deg));
+    opacity: 1;
+  }
+  100% {
+    transform: translate(-50%, -110%) scale(1) rotate(var(--r, 0deg));
+    opacity: 0;
+  }
+}
+@keyframes shimmer {
+  from {
+    background-position: 150% 0;
+  }
+  to {
+    background-position: -50% 0;
+  }
+}
+/* Announcement card: rise + settle; countdown ring drains around the close button. */
+@keyframes ann-in {
+  from {
+    opacity: 0;
+    transform: translateY(24px) scale(0.94);
+  }
+}
+@keyframes ann-ring {
+  from {
+    stroke-dashoffset: 0;
+  }
+  to {
+    stroke-dashoffset: var(--ring);
+  }
+}
+/* More specific than the reduced-motion reset below: the ring is a slow progress bar, and
+   zeroing its duration would close the card instantly. */
+.ann-ring {
+  animation: ann-ring var(--ann-dur, 10s) linear forwards !important;
+}
+[data-ann]:hover .ann-ring {
+  animation-play-state: paused !important;
 }
 
-body {
-  min-height: 100dvh;
+@keyframes pulse-ring {
+  0% {
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--pz-color-accent) 60%, transparent);
+  }
+  100% {
+    box-shadow: 0 0 0 10px transparent;
+  }
 }
 
-/* Every interactive control meets the 44 px minimum touch target. */
-.tap {
-  min-height: var(--pz-touch-target);
-  min-width: var(--pz-touch-target);
+@layer components {
+  html {
+    background: var(--c-bg);
+    color: var(--c-text);
+    font-size: var(--pz-text-body-min);
+    -webkit-tap-highlight-color: transparent;
+    text-rendering: optimizeLegibility;
+  }
+
+  body {
+    min-height: 100dvh;
+    line-height: var(--pz-type-body-m-lh);
+  }
+
+  ::selection {
+    background: color-mix(in srgb, var(--pz-color-accent) 55%, transparent);
+    color: var(--pz-color-ink);
+  }
+
+  /* Focus ring: 2 px secondary + 2 px offset, keyboard only. */
+  :focus-visible {
+    outline: 2px solid var(--c-secondary);
+    outline-offset: 2px;
+  }
+
+  /* Every interactive control meets the touch-target minimum. */
+  .tap {
+    min-height: var(--pz-touch-target);
+    min-width: var(--pz-touch-target);
+  }
+
+  /* Presses scale to 0.96 (no ripple, as in the app). */
+  .press {
+    transition:
+      transform var(--pz-motion-fast) var(--pz-ease-enter),
+      background-color var(--pz-motion-fast) var(--pz-ease-enter),
+      color var(--pz-motion-fast) var(--pz-ease-enter),
+      box-shadow var(--pz-motion-fast) var(--pz-ease-enter),
+      opacity var(--pz-motion-fast) var(--pz-ease-enter);
+    touch-action: manipulation;
+    cursor: pointer;
+  }
+  .press:active:not(:disabled) {
+    transform: scale(0.96);
+  }
+
+  /* Desktop hover lift for tiles and cards. */
+  @media (hover: hover) {
+    .lift {
+      transition:
+        transform var(--pz-motion-base) var(--pz-ease-enter),
+        box-shadow var(--pz-motion-base) var(--pz-ease-enter);
+    }
+    .lift:hover {
+      transform: translateY(-2px);
+      box-shadow: var(--e2);
+    }
+  }
+
+  /* Grids and lists cascade in, 35 ms apart, capped at 12 items (set --i per child). */
+  .stagger > * {
+    animation: rise-in var(--pz-spring-page-dur) var(--pz-spring-page) both;
+    animation-delay: calc(min(var(--i, 0), 12) * 35ms);
+  }
+
+  /* Acrylic: heavy blur + tint, solid fallback where backdrop-filter is missing. */
+  .acrylic {
+    background: var(--c-surface);
+  }
+  .glass {
+    background: rgb(0 0 0 / 0.6);
+    border: 1px solid var(--pz-color-glass-rim);
+    color: #fff;
+  }
+  @supports (backdrop-filter: blur(1px)) {
+    .acrylic {
+      background: var(--c-acrylic);
+      backdrop-filter: blur(24px) saturate(1.4);
+    }
+    .glass {
+      background: var(--pz-color-glass);
+      backdrop-filter: blur(18px) saturate(1.3);
+    }
+  }
+
+  .prism {
+    background: linear-gradient(
+      120deg,
+      var(--pz-color-prism-lilac),
+      var(--pz-color-prism-pink) 50%,
+      var(--pz-color-prism-sky)
+    );
+  }
+
+  .skeleton {
+    background: linear-gradient(
+      90deg,
+      var(--c-surface-2) 0%,
+      var(--c-surface-3) 50%,
+      var(--c-surface-2) 100%
+    );
+    background-size: 200% 100%;
+    animation: shimmer 1.4s linear infinite;
+  }
+
+  .tabular {
+    font-variant-numeric: tabular-nums;
+  }
+
+  .measure {
+    max-width: 68ch;
+  }
+
+  .scrollbar-none {
+    scrollbar-width: none;
+  }
+  .scrollbar-none::-webkit-scrollbar {
+    display: none;
+  }
+
+  /* Material "Cookie9" outline for avatars and category tiles (SVG in <ShapeDefs/>). */
+  .cookie {
+    clip-path: url(#pz-cookie);
+  }
+  .clover {
+    clip-path: url(#pz-clover);
+  }
 }
 
-.scrollbar-none {
-  scrollbar-width: none;
+/* Page transitions (View Transitions API): crossfade + short rise, matching navMotion(). */
+::view-transition-old(root) {
+  animation: var(--pz-dur-fade-out) var(--pz-ease-exit) both vt-out;
 }
-.scrollbar-none::-webkit-scrollbar {
-  display: none;
+::view-transition-new(root) {
+  animation: var(--pz-dur-nav) var(--pz-ease-enter) both vt-in;
+}
+::view-transition-group(*) {
+  animation-duration: var(--pz-spring-morph-dur);
+  animation-timing-function: var(--pz-spring-morph);
+}
+@keyframes vt-out {
+  to {
+    opacity: 0;
+  }
+}
+@keyframes vt-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -49,7 +412,152 @@ body {
   *::before,
   *::after {
     animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
     scroll-behavior: auto !important;
+  }
+  .skeleton {
+    animation: none;
+  }
+  ::view-transition-group(*),
+  ::view-transition-old(*),
+  ::view-transition-new(*) {
+    animation: none !important;
+  }
+}
+
+/*
+ * Masonry (lib/masonry.ts): each tile carries left/top/width per breakpoint as CSS variables
+ * computed over container width (cqw), so the server-rendered layout is already final.
+ */
+.masonry-wrap {
+  container-type: inline-size;
+}
+.masonry {
+  position: relative;
+  height: var(--h0);
+}
+.masonry > .masonry-item {
+  position: absolute;
+  left: var(--l0);
+  top: var(--t0);
+  width: var(--w0);
+  content-visibility: auto;
+  contain-intrinsic-size: auto 320px;
+}
+@container (min-width: 560px) {
+  .masonry {
+    height: var(--h1);
+  }
+  .masonry > .masonry-item {
+    left: var(--l1);
+    top: var(--t1);
+    width: var(--w1);
+  }
+}
+@container (min-width: 820px) {
+  .masonry {
+    height: var(--h2);
+  }
+  .masonry > .masonry-item {
+    left: var(--l2);
+    top: var(--t2);
+    width: var(--w2);
+  }
+}
+@container (min-width: 1080px) {
+  .masonry {
+    height: var(--h3);
+  }
+  .masonry > .masonry-item {
+    left: var(--l3);
+    top: var(--t3);
+    width: var(--w3);
+  }
+}
+@container (min-width: 1360px) {
+  .masonry {
+    height: var(--h4);
+  }
+  .masonry > .masonry-item {
+    left: var(--l4);
+    top: var(--t4);
+    width: var(--w4);
+  }
+}
+
+/*
+ * Thin, quiet scrollbars (page, panels). In @layer base so utilities such as .scrollbar-none
+ * still win: unlayered, this rule re-showed scrollbars on the feed, rails and chip rows.
+ */
+@layer base {
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: color-mix(in oklab, var(--color-text) 22%, transparent) transparent;
+  }
+}
+
+/*
+ * Web motion: expressive but calm. Tab indicators and the pill nav use a gentle spring
+ * (damping 0.78, 2% overshoot, settled by 560 ms) instead of the app's bouncier one.
+ */
+:root {
+  --pz-spring-tab: linear(
+    0,
+    0.017,
+    0.06,
+    0.122,
+    0.196,
+    0.277,
+    0.359,
+    0.441,
+    0.519,
+    0.592,
+    0.659,
+    0.72,
+    0.774,
+    0.821,
+    0.861,
+    0.896,
+    0.925,
+    0.949,
+    0.968,
+    0.983,
+    0.995,
+    1.004,
+    1.01,
+    1.015,
+    1.018,
+    1.019,
+    1.02,
+    1.02,
+    1.019,
+    1.018,
+    1.016,
+    1.015,
+    1.013,
+    1.011,
+    1.01,
+    1.008,
+    1.007,
+    1.006,
+    1.005,
+    1.004,
+    1.003,
+    1.002,
+    1.002,
+    1.001,
+    1
+  );
+  --pz-spring-tab-dur: 560ms;
+}
+
+/* Sheets: the dimmed backdrop fades in and out instead of popping. */
+dialog::backdrop {
+  transition: opacity 220ms var(--pz-ease-enter);
+}
+@starting-style {
+  dialog[open]::backdrop {
+    opacity: 0;
   }
 }

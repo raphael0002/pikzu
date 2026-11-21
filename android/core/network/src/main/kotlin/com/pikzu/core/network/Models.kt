@@ -50,6 +50,8 @@ data class ListingCard(
     /** The seller accepts offers ("Make offer" shows only then). */
     val negotiable: Boolean = false,
     val status: String,
+    /** Set when the viewer's own unpaid order holds this item: offer "Finish checkout". */
+    val pendingOrderId: String? = null,
     val proofCode: String,
     val saveCount: Int,
     /** Plays (replays count, like TikTok/Reels). */
@@ -340,6 +342,8 @@ data class DisputeRef(val id: String, val status: String)
 data class OrderView(
     val id: String,
     val number: String,
+    /** "buyer" or "seller": which actions this viewer gets. */
+    val viewer: String = "buyer",
     val state: String,
     val paymentMethod: String,
     val itemPaisa: Long,
@@ -638,6 +642,23 @@ data class SellerStats(
     val liveListings: Int = 0,
     val ordersToShip: Int = 0,
     val completedOrders: Int = 0,
+)
+
+/** Admin announcement shown as a floating card (notice, promo, deal, celebration, update). */
+@Serializable
+data class Announcement(
+    val id: String,
+    val kind: String = "notice",
+    val title: String? = null,
+    val body: String? = null,
+    val imageUrl: String? = null,
+    val ctaLabel: String? = null,
+    val linkUrl: String? = null,
+    val theme: String = "accent",
+    val autoCloseSeconds: Int = 10,
+    val frequency: String = "once",
+    val dismissible: Boolean = true,
+    val updatedAt: String,
 )
 
 /** A sponsor / promo banner. [linkUrl]: "#tag", "category:<slug>", "@handle" or an https link. */

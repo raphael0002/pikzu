@@ -300,8 +300,9 @@ class SearchViewModel(app: Application, private val api: PikzuApi, initialCatego
             }
             val videos = if (tab == SearchTab.Top || tab == SearchTab.Videos) apiCall { api.search(query, filters) } else null
             val unified = people?.await()
-            // Top: a shop's own videos come first when the query names a shop.
-            val shopVideos = unified?.videos.orEmpty()
+            // Top: a shop's own videos come first when the query names a shop — but not when
+            // filters or a sort are set (they aren't filtered, so they'd look like filters failed).
+            val shopVideos = if (filters.active == 0) unified?.videos.orEmpty() else emptyList()
             videos?.onFailure { state = state.copy(loading = false, error = it.userMessage()) }
             val page = videos?.getOrNull()
             val merged = if (page != null) (shopVideos + page.items).distinctBy { it.id } else shopVideos

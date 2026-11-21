@@ -1,200 +1,269 @@
 'use client';
 
-import { formatNpr } from '@pikzu/contracts';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useState, type FormEvent } from 'react';
-import { Alert, Button, Card, Field } from '@/components/ui';
-import { api, errorMessage } from '@/lib/api';
-import { askNote, useQueue } from '@/lib/hooks';
+import type { ColumnDef } from '@tanstack/react-table';
+import { useMemo } from 'react';
+import {
+  DataTable,
+  FilterBar,
+  SearchInput,
+  TabBar,
+  TableCard,
+  useTableParams,
+} from '@/components/data-table';
+import { Sheet, useConfirm } from '@/components/overlay';
+import { Button, DetailList, PageHeader, StatusPill } from '@/components/kit';
+import { errorMessage } from '@/lib/api';
+import { formatNpr, humanize, when } from '@/lib/format';
+import { useAction, usePaged } from '@/lib/hooks';
+import { Announcements } from './announcements';
+import { Banners } from './banners';
+
+const SECTIONS = [
+  { value: 'boosts', label: 'Boosts' },
+  { value: 'banners', label: 'Banners' },
+  { value: 'announcements', label: 'Announcements' },
+];
+
+const DESCRIPTION: Record<string, string> = {
+  boosts: 'Listings sellers paid to boost. Approving starts the boost now; it shows as Sponsored in feeds.',
+  banners: 'Sponsor and promo banners on Explore, grids, search and category pages.',
+  announcements:
+    'Popup cards on the web and in the app: notices, promos, deals and celebrations, on a schedule.',
+};
+
+/** Paid boosts, sponsor/promo banners and announcement popups. Sections live in `?tab=`. */
+export default function AdsPage() {
+  const { params, set } = useTableParams({ tab: 'boosts' });
+  const tab = SECTIONS.some((s) => s.value === params.tab) ? String(params.tab) : 'boosts';
+
+  return (
+    <div className="animate-fade-in space-y-5">
+      <PageHeader title="Ads & announcements" description={DESCRIPTION[tab]} />
+      <TabBar
+        value={tab}
+        // Each section has its own filters; start it clean.
+        onChange={(v) =>
+          set({ tab: v, q: '', status: '', placement: '', kind: '', open: '', sort: '', dir: '', size: '' })
+        }
+        tabs={SECTIONS}
+      />
+      {tab === 'boosts' && <Boosts />}
+      {tab === 'banners' && <Banners />}
+      {tab === 'announcements' && <Announcements />}
+    </div>
+  );
+}
+
+/* ───────────────────────── Boosts ───────────────────────── */
 
 interface Boost {
   id: string;
   tier: string;
   hours: number;
   amountPaisa: number;
+  status: string;
+  startsAt: string | null;
+  endsAt: string | null;
   impressions: number;
+  reviewNote: string | null;
   createdAt: string;
   listing: { id: string; title: string; seller: { handle: string } };
 }
 
-interface Banner {
-  id: string;
-  title: string;
-  imageUrl: string;
-  linkUrl: string;
-  sponsor: string | null;
-  active: boolean;
-  sort: number;
-  impressions: number;
-  clicks: number;
-  endsAt: string | null;
-}
+/** '' = the API default, the review queue. */
+const BOOST_TABS = [
+  { value: '', label: 'To review', key: 'pending_review' },
+  { value: 'active', label: 'Running', key: 'active' },
+  { value: 'pending_payment', label: 'Awaiting payment', key: 'pending_payment' },
+  { value: 'rejected', label: 'Rejected', key: 'rejected' },
+  { value: 'expired', label: 'Ended', key: 'expired' },
+  { value: 'cancelled', label: 'Cancelled', key: 'cancelled' },
+  { value: 'all', label: 'All', key: 'all' },
+];
 
-const ctr = (b: Banner) => (b.impressions ? `${((b.clicks / b.impressions) * 100).toFixed(1)}%` : '—');
+function Boosts() {
+  const { params, set, reset } = useTableParams({ tab: 'boosts', status: '', open: '' });
+  const list = usePaged<Boost>('admin-boosts', '/admin/ads/boosts', params, ['status']);
+  const review = useReview();
 
-/** Paid boosts waiting for review, and the sponsor/promo banners shown on Explore. */
-export default function AdsPage() {
-  const { list, act } = useQueue<Boost>('ads', '/admin/ads/boosts?status=pending_review');
-  const live = useQuery({
-    queryKey: ['ads-live'],
-    queryFn: () => api<Boost[]>('/admin/ads/boosts?status=active'),
-  });
-  return (
-    <div className="space-y-8">
-      <section className="space-y-4">
-        <h1 className="text-2xl font-bold">Ads to review</h1>
-        <p className="text-sm text-muted">
-          Sellers have paid. Approving starts the boost now; it shows as Sponsored in feeds.
-        </p>
-        {act.isError && <Alert tone="error">{errorMessage(act.error)}</Alert>}
-        {list.data?.length === 0 && <p className="text-muted">Nothing waiting.</p>}
-        {list.data?.map((b) => (
-          <Card key={b.id} className="flex flex-wrap items-center gap-4">
-            <div className="min-w-0 flex-1">
-              <p className="font-semibold">{b.listing.title}</p>
-              <p className="text-sm text-muted">
-                @{b.listing.seller.handle} · {b.hours} h · paid {formatNpr(b.amountPaisa)}
-              </p>
-            </div>
-            <Button onClick={() => act.mutate({ url: `/admin/ads/boosts/${b.id}/approve` })}>Approve</Button>
-            <Button
-              variant="danger"
-              onClick={() => {
-                const note = askNote('Why is this ad rejected? (finance refunds the seller)');
-                if (note) act.mutate({ url: `/admin/ads/boosts/${b.id}/reject`, body: { note } });
-              }}
-            >
-              Reject
-            </Button>
-          </Card>
-        ))}
-      </section>
-
-      <section className="space-y-3">
-        <h2 className="text-xl font-bold">Running now</h2>
-        {live.data?.length === 0 && <p className="text-muted">No boosts running.</p>}
-        <div className="grid gap-3 sm:grid-cols-2">
-          {live.data?.map((b) => (
-            <Card key={b.id}>
-              <p className="font-semibold">{b.listing.title}</p>
-              <p className="text-sm text-muted">
-                @{b.listing.seller.handle} · {b.impressions} impressions
-              </p>
-            </Card>
-          ))}
-        </div>
-      </section>
-
-      <Banners />
-    </div>
-  );
-}
-
-function Banners() {
-  const client = useQueryClient();
-  const banners = useQuery({ queryKey: ['banners'], queryFn: () => api<Banner[]>('/admin/banners') });
-  const refresh = () => void client.invalidateQueries({ queryKey: ['banners'] });
-  const save = useMutation({
-    mutationFn: (body: Record<string, unknown>) => api('/admin/banners', { method: 'POST', json: body }),
-    onSuccess: refresh,
-  });
-  const patch = useMutation({
-    mutationFn: ({ id, body }: { id: string; body: Record<string, unknown> }) =>
-      api(`/admin/banners/${id}`, { method: 'PATCH', json: body }),
-    onSuccess: refresh,
-  });
-  const remove = useMutation({
-    mutationFn: (id: string) => api(`/admin/banners/${id}`, { method: 'DELETE' }),
-    onSuccess: refresh,
-  });
-  const [form, setForm] = useState({ title: '', imageUrl: '', linkUrl: '', sponsor: '', days: '' });
-
-  const submit = (e: FormEvent) => {
-    e.preventDefault();
-    const days = Number(form.days);
-    save.mutate(
+  const columns = useMemo<ColumnDef<Boost>[]>(
+    () => [
       {
-        title: form.title,
-        imageUrl: form.imageUrl,
-        linkUrl: form.linkUrl,
-        sponsor: form.sponsor || null,
-        endsAt: days > 0 ? new Date(Date.now() + days * 86_400_000).toISOString() : null,
+        id: 'listing',
+        header: 'Listing',
+        meta: { className: 'max-w-[280px]' },
+        cell: ({ row: { original: b } }) => (
+          <div className="min-w-0">
+            <span className="block truncate font-medium">{b.listing.title}</span>
+            <span className="block text-xs text-muted-foreground">@{b.listing.seller.handle}</span>
+          </div>
+        ),
       },
-      { onSuccess: () => setForm({ title: '', imageUrl: '', linkUrl: '', sponsor: '', days: '' }) },
-    );
-  };
+      {
+        id: 'plan',
+        header: 'Boost',
+        cell: ({ row: { original: b } }) => (
+          <span className="whitespace-nowrap text-muted-foreground">
+            {humanize(b.tier)} · {b.hours} h
+          </span>
+        ),
+      },
+      {
+        id: 'status',
+        header: 'Status',
+        cell: ({ row: { original: b } }) => <StatusPill value={b.status} />,
+      },
+      {
+        id: 'window',
+        header: 'Runs',
+        meta: { className: 'hidden lg:table-cell' },
+        cell: ({ row: { original: b } }) => (
+          <span className="whitespace-nowrap text-muted-foreground">
+            {b.startsAt ? `${when(b.startsAt)} – ${when(b.endsAt)}` : '—'}
+          </span>
+        ),
+      },
+      {
+        id: 'impressions',
+        header: 'Views',
+        enableSorting: true,
+        meta: { align: 'right', className: 'hidden md:table-cell' },
+        cell: ({ row: { original: b } }) => (
+          <span className="tabular-nums">{b.impressions.toLocaleString()}</span>
+        ),
+      },
+      {
+        id: 'amountPaisa',
+        header: 'Paid',
+        enableSorting: true,
+        meta: { align: 'right' },
+        cell: ({ row: { original: b } }) => <span className="tabular-nums">{formatNpr(b.amountPaisa)}</span>,
+      },
+      {
+        id: 'createdAt',
+        header: 'Submitted',
+        enableSorting: true,
+        meta: { className: 'hidden xl:table-cell' },
+        cell: ({ row: { original: b } }) => (
+          <span className="whitespace-nowrap text-muted-foreground">{when(b.createdAt)}</span>
+        ),
+      },
+    ],
+    [],
+  );
+
+  const counts = list.data?.counts;
+  const open = list.data?.items.find((b) => b.id === params.open);
+  const pending = open?.status === 'pending_review';
 
   return (
-    <section className="space-y-4">
-      <h2 className="text-xl font-bold">Explore banners</h2>
-      <Card>
-        <form onSubmit={submit} className="grid gap-3 sm:grid-cols-2">
-          <Field
-            label="Title"
-            required
-            value={form.title}
-            onChange={(e) => setForm({ ...form, title: e.target.value })}
+    <>
+      <TabBar
+        value={String(params.status)}
+        onChange={(v) => set({ status: v })}
+        tabs={BOOST_TABS.map((t) => ({
+          value: t.value,
+          label: t.label,
+          count: counts ? (counts[t.key] ?? 0) : undefined,
+        }))}
+      />
+      <FilterBar active={Boolean(params.q)} onReset={reset}>
+        <SearchInput value={params.q} onChange={(q) => set({ q })} placeholder="Listing title or @shop" />
+      </FilterBar>
+      <TableCard>
+        <DataTable
+          columns={columns}
+          data={list.data?.items}
+          total={list.data?.total}
+          params={params}
+          setParams={set}
+          loading={list.isFetching}
+          error={list.isError ? errorMessage(list.error) : undefined}
+          getRowId={(b) => b.id}
+          selectedId={String(params.open) || null}
+          onRowClick={(b) => set({ open: b.id })}
+          rowActions={(b) => [
+            { label: 'Approve', onSelect: () => review.approve(b), hidden: b.status !== 'pending_review' },
+            {
+              label: 'Reject',
+              onSelect: () => review.reject(b),
+              danger: true,
+              hidden: b.status !== 'pending_review',
+            },
+          ]}
+          empty={{ title: 'No boosts here', body: 'Nothing in this view.' }}
+        />
+      </TableCard>
+
+      <Sheet
+        open={Boolean(open)}
+        onClose={() => set({ open: '' })}
+        title={open?.listing.title ?? 'Boost'}
+        description={open ? <StatusPill value={open.status} /> : undefined}
+        footer={
+          open && pending ? (
+            <>
+              <Button variant="danger" loading={review.pending} onClick={() => review.reject(open)}>
+                Reject
+              </Button>
+              <Button variant="success" loading={review.pending} onClick={() => review.approve(open)}>
+                Approve
+              </Button>
+            </>
+          ) : undefined
+        }
+      >
+        {open && (
+          <DetailList
+            items={[
+              ['Shop', `@${open.listing.seller.handle}`],
+              ['Boost', `${humanize(open.tier)} · ${open.hours} hours`],
+              [
+                'Paid',
+                <span key="p" className="tabular-nums">
+                  {formatNpr(open.amountPaisa)}
+                </span>,
+              ],
+              ['Submitted', when(open.createdAt)],
+              ['Starts', when(open.startsAt)],
+              ['Ends', when(open.endsAt)],
+              [
+                'Views',
+                <span key="v" className="tabular-nums">
+                  {open.impressions.toLocaleString()}
+                </span>,
+              ],
+              ...(open.reviewNote ? ([['Review note', open.reviewNote]] as [string, string][]) : []),
+            ]}
           />
-          <Field
-            label="Image URL"
-            hint="Wide image (about 16:7), e.g. a Cloudinary link"
-            required
-            type="url"
-            value={form.imageUrl}
-            onChange={(e) => setForm({ ...form, imageUrl: e.target.value })}
-          />
-          <Field
-            label="Opens"
-            hint="#tag, category:<slug>, @shop or https://…"
-            required
-            value={form.linkUrl}
-            onChange={(e) => setForm({ ...form, linkUrl: e.target.value })}
-          />
-          <Field
-            label="Sponsor"
-            hint="Shown as “Sponsored · name”; empty for Pikzu promos"
-            value={form.sponsor}
-            onChange={(e) => setForm({ ...form, sponsor: e.target.value })}
-          />
-          <Field
-            label="Run for (days)"
-            hint="Empty = until turned off"
-            type="number"
-            min={1}
-            value={form.days}
-            onChange={(e) => setForm({ ...form, days: e.target.value })}
-          />
-          <div className="flex items-end">
-            <Button type="submit" disabled={save.isPending}>
-              Add banner
-            </Button>
-          </div>
-        </form>
-        {save.isError && <Alert tone="error">{errorMessage(save.error)}</Alert>}
-      </Card>
-      {banners.data?.map((b) => (
-        <Card key={b.id} className="flex flex-wrap items-center gap-4">
-          <img src={b.imageUrl} alt="" className="h-16 w-36 rounded-card object-cover" />
-          <div className="min-w-0 flex-1">
-            <p className="font-semibold">
-              {b.title} {!b.active && <span className="text-sm text-muted">(off)</span>}
-            </p>
-            <p className="text-sm text-muted">
-              {b.linkUrl} · {b.sponsor ?? 'Pikzu'} · {b.impressions} views · {b.clicks} taps · CTR {ctr(b)}
-              {b.endsAt ? ` · ends ${b.endsAt.slice(0, 10)}` : ''}
-            </p>
-          </div>
-          <Button variant="secondary" onClick={() => patch.mutate({ id: b.id, body: { active: !b.active } })}>
-            {b.active ? 'Turn off' : 'Turn on'}
-          </Button>
-          <Button
-            variant="danger"
-            onClick={() => window.confirm('Delete this banner?') && remove.mutate(b.id)}
-          >
-            Delete
-          </Button>
-        </Card>
-      ))}
-    </section>
+        )}
+      </Sheet>
+    </>
   );
+}
+
+function useReview() {
+  const confirm = useConfirm();
+  const act = useAction(['admin-boosts'], 'Ad reviewed');
+  return {
+    pending: act.isPending,
+    async approve(b: Boost) {
+      const ok = await confirm({
+        title: 'Approve this ad?',
+        body: `“${b.listing.title}” is boosted for ${b.hours} hours from now and shows as Sponsored.`,
+        confirmLabel: 'Approve',
+      });
+      if (ok) act.mutate({ url: `/admin/ads/boosts/${b.id}/approve` });
+    },
+    async reject(b: Boost) {
+      const res = await confirm({
+        title: 'Reject this ad?',
+        body: `The seller paid ${formatNpr(b.amountPaisa)}; finance refunds it from the payments desk.`,
+        confirmLabel: 'Reject',
+        danger: true,
+        note: { label: 'Why is it rejected?', required: true },
+      });
+      if (res) act.mutate({ url: `/admin/ads/boosts/${b.id}/reject`, body: { note: res.note } });
+    },
+  };
 }

@@ -1,4 +1,5 @@
 import type { MetadataRoute } from 'next';
+import { THEME_COLOR } from '@/lib/tokens';
 
 /** Installable PWA: iPhone users add Pikzu to their home screen before there is an iOS app. */
 export default function manifest(): MetadataRoute.Manifest {
@@ -9,8 +10,12 @@ export default function manifest(): MetadataRoute.Manifest {
     start_url: '/',
     display: 'standalone',
     orientation: 'portrait',
-    background_color: '#0B0B0F',
-    theme_color: '#0B0B0F',
-    icons: [{ src: '/icon.svg', sizes: 'any', type: 'image/svg+xml', purpose: 'any' }],
+    background_color: '#0B0B0D',
+    theme_color: THEME_COLOR.dark,
+    icons: [
+      { src: '/icon-192.png', sizes: '192x192', type: 'image/png' },
+      { src: '/icon-512.png', sizes: '512x512', type: 'image/png' },
+      { src: '/maskable-512.png', sizes: '512x512', type: 'image/png', purpose: 'maskable' },
+    ],
   };
 }

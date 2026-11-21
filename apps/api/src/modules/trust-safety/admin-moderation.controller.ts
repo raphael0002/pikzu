@@ -2,11 +2,12 @@ import { Body, Controller, Get, HttpCode, Ip, Param, ParseUUIDPipe, Post, Query 
 import { ApiTags } from '@nestjs/swagger';
 import { createZodDto } from 'nestjs-zod';
 import { z } from 'zod';
+import { pageQuery, statusOrAll } from '../../platform/http/paging.js';
 import { CurrentUser, Roles, type AuthUser } from '../identity/decorators.js';
-import { ModerationService } from './moderation.service.js';
+import { MODERATION_STATUSES, ModerationService } from './moderation.service.js';
 
 class ModerationQueueQuery extends createZodDto(
-  z.object({ status: z.enum(['pending', 'flagged']).optional() }),
+  pageQuery(['createdAt'] as const).extend({ status: statusOrAll(MODERATION_STATUSES) }),
 ) {}
 
 class ModerationDecisionDto extends createZodDto(
@@ -25,7 +26,7 @@ export class AdminModerationController {
 
   @Get()
   queue(@Query() query: ModerationQueueQuery) {
-    return this.moderation.queue(query.status);
+    return this.moderation.list(query);
   }
 
   @Post(':id/decision')

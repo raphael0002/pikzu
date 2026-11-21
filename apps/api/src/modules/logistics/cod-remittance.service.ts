@@ -1,12 +1,12 @@
 import { ConflictException, Injectable, UnprocessableEntityException } from '@nestjs/common';
-import { PrismaClient, type CourierCode } from '@pikzu/db';
+import { PrismaClient } from '@pikzu/db';
 import { AuditService } from '../../platform/audit/audit.service.js';
 import type { AuthUser } from '../identity/decorators.js';
 import { codRemitted } from '../orders/ledger-postings.js';
 import { LedgerService } from '../orders/ledger.service.js';
 
 export interface RemittanceInput {
-  courier: CourierCode;
+  courier: string;
   reference: string;
   receivedAt: Date;
   items: { orderNumber: string; collectedPaisa: number; deductionPaisa: number }[];

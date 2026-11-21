@@ -1,24 +1,31 @@
+'use client';
+
 import { formatNpr } from '@pikzu/contracts';
 import clsx from 'clsx';
+import { Timer } from 'lucide-react';
+import { useEffect, useState } from 'react';
 
-interface Priced {
-  pricePaisa: number;
-  salePricePaisa?: number | null;
-}
+import {
+  compactCount,
+  compactNpr,
+  countdown,
+  percentOff,
+  priceNow,
+  saleEndsLabel,
+  type Priced,
+} from '@/lib/price';
 
-/** What it costs now: the sale price while a sale runs, otherwise the regular price. */
-export const priceNow = (l: Priced) => l.salePricePaisa ?? l.pricePaisa;
+export { compactCount, compactNpr, countdown, percentOff, priceNow, saleEndsLabel };
 
-/** 20 for a sale 20 % below the regular price; null when there is no sale. Matches the app. */
-export function percentOff(l: Priced): number | null {
-  const sale = l.salePricePaisa;
-  if (sale === null || sale === undefined || sale >= l.pricePaisa) return null;
-  return Math.round(((l.pricePaisa - sale) * 100) / l.pricePaisa);
-}
+const SIZES = {
+  sm: { now: 'text-title-s', was: 'text-body-s' },
+  md: { now: 'text-title-m', was: 'text-body-s' },
+  lg: { now: 'text-headline-m', was: 'text-body-l' },
+} as const;
 
 /**
- * A listing's price: during a sale the sale price, the regular price struck through and a red
- * "-20%" tag, as in the app. Size "lg" is for the listing page.
+ * A listing's price: during a sale the sale price in the sale colour, the regular price struck
+ * through and "−20%", as in the app.
  */
 export function Price({
   listing,
@@ -26,35 +33,68 @@ export function Price({
   className,
 }: {
   listing: Priced;
-  size?: 'sm' | 'lg';
+  size?: keyof typeof SIZES;
   className?: string;
 }) {
   const off = percentOff(listing);
   return (
-    <p className={clsx('flex flex-wrap items-baseline gap-x-2 gap-y-0.5 tabular-nums', className)}>
-      <span className={clsx('font-semibold', size === 'lg' ? 'text-2xl font-bold' : 'text-sm')}>
+    <p className={clsx('flex flex-wrap items-baseline gap-x-1.5 gap-y-0.5 tabular-nums', className)}>
+      <span className={clsx('font-bold', SIZES[size].now, off !== null && 'text-sale')}>
         {formatNpr(priceNow(listing))}
       </span>
       {off !== null && (
         <>
-          <s className={clsx('text-muted', size === 'lg' ? 'text-base' : 'text-xs')}>
-            <span className="sr-only">was </span>
-            {formatNpr(listing.pricePaisa)}
-          </s>
-          <span className="rounded-md bg-danger px-1.5 text-xs font-bold text-white">-{off}%</span>
+          <WasPrice paisa={listing.pricePaisa} className={SIZES[size].was} />
+          <span className={clsx('font-bold text-sale', SIZES[size].was)}>−{off}%</span>
         </>
       )}
     </p>
   );
 }
 
-/** "Sale ends in 5 h" / "in 2 days"; null when the sale is open-ended or over. */
-export function saleEndsLabel(endsAt: string | null | undefined, now = Date.now()): string | null {
-  if (!endsAt) return null;
-  const ms = new Date(endsAt).getTime() - now;
-  if (ms <= 0) return null;
-  if (ms < 3_600_000) return `Sale ends in ${Math.max(1, Math.floor(ms / 60_000))} min`;
-  if (ms < 86_400_000) return `Sale ends in ${Math.floor(ms / 3_600_000)} h`;
-  const days = Math.floor(ms / 86_400_000);
-  return `Sale ends in ${days} ${days === 1 ? 'day' : 'days'}`;
+export function WasPrice({ paisa, className }: { paisa: number; className?: string }) {
+  return (
+    <s className={clsx('text-muted decoration-1', className)}>
+      <span className="sr-only">was </span>
+      {formatNpr(paisa)}
+    </s>
+  );
+}
+
+/** The current time, ticking every `every` ms while active. */
+export function useNow(active = true, every = 1000) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!active) return;
+    const t = setInterval(() => setNow(Date.now()), every);
+    return () => clearInterval(t);
+  }, [active, every]);
+  return now;
+}
+
+/** "Deal · Ends in 5h 12m" with a live countdown (sale colour + icon, never colour alone). */
+export function DealTimer({
+  endsAt,
+  className,
+  compact = false,
+}: {
+  endsAt: string | null | undefined;
+  className?: string;
+  compact?: boolean;
+}) {
+  const end = endsAt ? new Date(endsAt).getTime() : 0;
+  const now = useNow(Boolean(endsAt), end - Date.now() < 3_600_000 ? 1000 : 30_000);
+  if (!endsAt || end <= now) return null;
+  return (
+    <span
+      className={clsx(
+        'inline-flex items-center gap-1 font-semibold tabular-nums text-sale',
+        compact ? 'text-label' : 'text-body-s',
+        className,
+      )}
+    >
+      <Timer size={compact ? 12 : 14} aria-hidden />
+      {compact ? countdown(end - now) : `Deal · Ends in ${countdown(end - now)}`}
+    </span>
+  );
 }

@@ -2,7 +2,7 @@ import { Injectable, NotFoundException } from '@nestjs/common';
 import { PrismaClient, type Address } from '@pikzu/db';
 import { FieldCipher } from '../../platform/crypto/field-cipher.js';
 import type { AuthUser } from '../identity/decorators.js';
-import type { CreateAddressDto } from './orders.dto.js';
+import type { CreateAddressDto, UpdateAddressDto } from './orders.dto.js';
 
 export interface AddressView {
   id: string;
@@ -52,6 +52,32 @@ export class AddressService {
           toleEnc: this.cipher.encrypt(dto.tole, 'addresses.tole'),
           landmarkEnc: this.cipher.encrypt(dto.landmark, 'addresses.landmark'),
           isDefault,
+        },
+      });
+    });
+    return this.view(address);
+  }
+
+  /** Only the owner's own address; placed orders keep their snapshot, so edits never rewrite history. */
+  async update(user: AuthUser, id: string, dto: UpdateAddressDto): Promise<AddressView> {
+    const address = await this.db.$transaction(async (tx) => {
+      const row = await tx.address.findFirst({ where: { id, userId: user.id } });
+      if (!row) throw new NotFoundException({ message: 'Address not found', code: 'ADDRESS_NOT_FOUND' });
+      if (dto.isDefault)
+        await tx.address.updateMany({ where: { userId: user.id }, data: { isDefault: false } });
+      return tx.address.update({
+        where: { id: row.id },
+        data: {
+          label: dto.label,
+          recipientNameEnc: this.cipher.encrypt(dto.recipientName, 'addresses.recipient_name'),
+          phoneEnc: this.cipher.encrypt(dto.phone, 'addresses.phone'),
+          province: dto.province,
+          district: dto.district,
+          municipality: dto.municipality,
+          ward: dto.ward,
+          toleEnc: this.cipher.encrypt(dto.tole, 'addresses.tole'),
+          landmarkEnc: this.cipher.encrypt(dto.landmark, 'addresses.landmark'),
+          isDefault: row.isDefault || dto.isDefault,
         },
       });
     });

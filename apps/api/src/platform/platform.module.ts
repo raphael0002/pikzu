@@ -9,6 +9,7 @@ import { Mailer, SmtpMailer } from './mail/mailer.js';
 import { Outbox } from './outbox/outbox.js';
 import { QUEUE } from './queue/queues.js';
 import { SearchService } from './search/search.service.js';
+import { SettingsService } from './settings/settings.service.js';
 import { StorageService, storageProvider } from './storage/storage.service.js';
 
 const queues = BullModule.registerQueue(...Object.values(QUEUE).map((name) => ({ name })));
@@ -46,8 +47,10 @@ const queues = BullModule.registerQueue(...Object.values(QUEUE).map((name) => ({
     storageProvider,
     CloudinaryImages,
     Analytics,
+    SettingsService,
   ],
   exports: [
+    SettingsService,
     Mailer,
     FieldCipher,
     AuditService,

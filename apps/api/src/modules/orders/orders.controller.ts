@@ -7,6 +7,7 @@ import {
   HttpCode,
   Param,
   ParseUUIDPipe,
+  Patch,
   Post,
   Query,
 } from '@nestjs/common';
@@ -20,6 +21,7 @@ import {
   CreateOrderDto,
   ListOrdersQuery,
   QuoteOrderDto,
+  UpdateAddressDto,
 } from './orders.dto.js';
 
 @ApiTags('orders')
@@ -38,6 +40,15 @@ export class OrdersController {
   @Post('addresses')
   createAddress(@CurrentUser() user: AuthUser, @Body() dto: CreateAddressDto) {
     return this.addresses.create(user, dto);
+  }
+
+  @Patch('addresses/:id')
+  updateAddress(
+    @CurrentUser() user: AuthUser,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: UpdateAddressDto,
+  ) {
+    return this.addresses.update(user, id, dto);
   }
 
   @Delete('addresses/:id')
@@ -64,6 +75,12 @@ export class OrdersController {
     @Body() dto: CreateOrderDto,
   ) {
     return this.orders.create(user, key, dto);
+  }
+
+  /** The buyer's unpaid wallet checkouts ("Finish paying"); not listed as orders. */
+  @Get('orders/unpaid')
+  unpaid(@CurrentUser() user: AuthUser) {
+    return this.orders.list(user, 'buyer', true);
   }
 
   @Get('orders')

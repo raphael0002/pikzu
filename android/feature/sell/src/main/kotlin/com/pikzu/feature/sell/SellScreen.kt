@@ -1,5 +1,6 @@
 package com.pikzu.feature.sell
 
+import com.pikzu.core.designsystem.DropdownField
 import com.pikzu.core.designsystem.FormSkeleton
 import com.pikzu.core.designsystem.expressiveClickable
 import androidx.compose.ui.graphics.Color
@@ -11,7 +12,6 @@ import com.pikzu.core.designsystem.BackButton
 import android.Manifest
 import android.app.Application
 import android.net.Uri
-import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -686,7 +686,7 @@ private fun Media(viewModel: SellViewModel) {
         CropSpec.Listing,
         maxItems = (MAX_PHOTOS - viewModel.photos.size).coerceAtLeast(1),
         onPhoto = viewModel::addPhoto,
-        onError = { Toast.makeText(context, it, Toast.LENGTH_LONG).show() },
+        onError = { com.pikzu.core.designsystem.Toasts.error(it) },
     )
     StepScaffold(
         header = { StepHeader(3, "Video & photos", "A video sells best. Photos alone work too.", viewModel::back) },

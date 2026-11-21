@@ -11,4 +11,6 @@ export function proxy(request: NextRequest) {
   return NextResponse.redirect(url);
 }
 
-export const config = { matcher: ['/((?!sign-in|v1|_next|icon.svg|favicon.ico).*)'] };
+export const config = {
+  matcher: ['/((?!sign-in|v1|_next|icon.svg|favicon.ico|favicon.svg|apple-touch-icon.png).*)'],
+};

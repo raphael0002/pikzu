@@ -43,3 +43,14 @@ model AuditLog {
   @@index([actorUserId, at])
   @@map("audit_log")
 }
+
+/// Admin switches for platform services (payments, COD, sign-ups, selling, offers, promos,
+/// boosts) and the site-wide notice. Missing keys use the defaults in SettingsService.
+model PlatformSetting {
+  key       String   @id
+  value     Json
+  updatedBy String?  @map("updated_by")
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz
+
+  @@map("platform_settings")
+}

@@ -1,13 +1,25 @@
-import { Body, Controller, Delete, Get, HttpCode, Ip, Param, ParseUUIDPipe, Post } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Delete,
+  Get,
+  HttpCode,
+  Ip,
+  Param,
+  ParseUUIDPipe,
+  Post,
+  Query,
+} from '@nestjs/common';
 import { ApiTags } from '@nestjs/swagger';
 import { createZodDto } from 'nestjs-zod';
 import { z } from 'zod';
+import { pageQuery, statusOrAll } from '../../platform/http/paging.js';
 import { CurrentUser, Roles, type AuthUser } from '../identity/decorators.js';
 import { BlockService } from './block.service.js';
-import { DisputeService } from './dispute.service.js';
-import { KycService } from './kyc.service.js';
+import { DISPUTE_STATUSES, DisputeService } from './dispute.service.js';
+import { KYC_STATUSES, KycService } from './kyc.service.js';
 import { ModerationService } from './moderation.service.js';
-import { ReportService } from './report.service.js';
+import { REPORT_STATUSES, ReportService } from './report.service.js';
 
 class OpenDisputeDto extends createZodDto(
   z.object({
@@ -47,6 +59,18 @@ class ResolveReportDto extends createZodDto(
   z.object({
     action: z.enum(['dismiss', 'remove_listing', 'suspend_seller', 'ban_user']),
     note: z.string().trim().min(3).max(500),
+  }),
+) {}
+class DisputeListQuery extends createZodDto(
+  pageQuery(['createdAt', 'deadlineAt'] as const).extend({ status: statusOrAll(DISPUTE_STATUSES) }),
+) {}
+class KycListQuery extends createZodDto(
+  pageQuery(['createdAt'] as const).extend({ status: statusOrAll(KYC_STATUSES) }),
+) {}
+class ReportListQuery extends createZodDto(
+  pageQuery(['createdAt'] as const).extend({
+    status: statusOrAll(REPORT_STATUSES),
+    targetType: z.enum(['listing', 'seller', 'user', 'message']).optional(),
   }),
 ) {}
 class BlockDto extends createZodDto(z.object({ userId: z.uuid() })) {}
@@ -89,8 +113,8 @@ export class TrustSafetyController {
 
   @Roles('support')
   @Get('admin/disputes')
-  disputeQueue() {
-    return this.disputes.queue();
+  disputeQueue(@Query() query: DisputeListQuery) {
+    return this.disputes.list(query);
   }
 
   @Roles('support')
@@ -123,8 +147,8 @@ export class TrustSafetyController {
 
   @Roles('support')
   @Get('admin/kyc')
-  kycQueue() {
-    return this.kyc.queue();
+  kycQueue(@Query() query: KycListQuery) {
+    return this.kyc.list(query);
   }
 
   @Roles('support')
@@ -147,8 +171,8 @@ export class TrustSafetyController {
 
   @Roles('moderator')
   @Get('admin/reports')
-  reportQueue() {
-    return this.reports.queue();
+  reportQueue(@Query() query: ReportListQuery) {
+    return this.reports.list(query);
   }
 
   @Roles('moderator')
@@ -184,6 +208,8 @@ export class TrustSafetyController {
   @Roles('moderator')
   @Get('admin/imei-checks')
   imeiQueue() {
-    return this.moderation.queue('pending').then((cases) => cases.filter((c) => c.source === 'imei'));
+    return this.moderation
+      .queue({ status: 'pending' })
+      .then((cases) => cases.filter((c) => c.source === 'imei'));
   }
 }

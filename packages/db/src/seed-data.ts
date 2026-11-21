@@ -389,37 +389,5 @@ export const CATEGORY_SEEDS: CategorySeed[] = [
   ),
 ];
 
-/**
- * Launch delivery zones (Kathmandu Valley). Fees/ETAs are placeholders until the NCM and
- * Pathao merchant rate cards are signed; ops edits fees in the admin console.
- * zoneCode format is courier-specific: NCM destination branch name; Pathao "<city_id>:<zone_id>"
- * (ids come from Pathao's /city-list and /cities/{id}/zone-list APIs).
- */
-const VALLEY = [
-  // Pathao models the valley as city 65 ("Kathmandu Valley") with neighbourhood zones;
-  // these are district defaults verified against the Pathao sandbox city/zone APIs.
-  { district: 'Kathmandu', ncmBranch: 'KATHMANDU', pathaoZone: '65:1266' }, // New Road
-  { district: 'Lalitpur', ncmBranch: 'LALITPUR', pathaoZone: '65:1270' }, // Patan
-  { district: 'Bhaktapur', ncmBranch: 'BHAKTAPUR', pathaoZone: '65:1693' }, // Bhaktapur Durbar Square
-];
-
-export const COURIER_ZONE_SEEDS = VALLEY.flatMap((zone) => [
-  {
-    courier: 'pathao' as const,
-    district: zone.district,
-    municipality: '',
-    zoneCode: zone.pathaoZone,
-    deliveryFeePaisa: 10_000,
-    etaDays: 1,
-    codSupported: true,
-  },
-  {
-    courier: 'ncm' as const,
-    district: zone.district,
-    municipality: '',
-    zoneCode: zone.ncmBranch,
-    deliveryFeePaisa: 10_000,
-    etaDays: 2,
-    codSupported: true,
-  },
-]);
+/** Nepal-wide zones (all 77 districts); see delivery-zones.ts. */
+export { NATIONWIDE_ZONES as COURIER_ZONE_SEEDS } from './delivery-zones.js';

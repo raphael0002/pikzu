@@ -5,6 +5,8 @@ export interface ListingCard {
   id: string;
   /** Served as a paid ad in the feed. */
   sponsored?: boolean;
+  /** The viewer's own unpaid order holds this item: they can finish checkout. */
+  pendingOrderId?: string;
   /** The seller accepts offers. */
   negotiable?: boolean;
   slug: string;
@@ -31,20 +33,70 @@ export interface ListingCard {
     id: string;
     handle: string;
     displayName: string;
+    avatarUrl?: string | null;
     type: string;
     badge: TrustBadge;
     verified: boolean;
     isPro: boolean;
+    /** The viewer follows this shop. */
+    following?: boolean;
+    /** The viewer owns this listing. */
+    mine?: boolean;
   };
+  /** Photos (Cloudinary), first is the cover. */
+  images?: string[];
+  hashtags?: string[];
+  /** First photo, else the clip poster. */
+  cover?: string | null;
+  /** Public promo codes usable on this item. */
+  offers?: { code: string; label: string; byPikzu: boolean }[];
+  views?: number;
+  publishedAt?: string | null;
+  /** Approximate pickup area (about 1 km precision). */
+  area?: { lat: number; lng: number } | null;
+  moderationStatus?: string;
+  moderationReason?: string | null;
   media: {
     status: string;
     r1080: string | null;
     r720: string | null;
     r480: string | null;
+    r240?: string | null;
     poster: string | null;
     blurhash: string | null;
     durationMs: number | null;
   } | null;
+}
+
+export interface Shop {
+  id: string;
+  handle: string;
+  displayName: string;
+  avatarUrl: string | null;
+  bio: string | null;
+  type: string;
+  city: string | null;
+  badge: TrustBadge;
+  verified: boolean;
+  isPro: boolean;
+  completedOrders: number;
+  followers: number;
+  views: number;
+  viewers: number;
+  following: boolean;
+  ecomListingNo?: string | null;
+  panVat?: string | null;
+  listings: ListingCard[];
+}
+
+export interface AppNotification {
+  id: string;
+  type: string;
+  title: string;
+  body: string;
+  data: Record<string, unknown> | null;
+  readAt: string | null;
+  createdAt: string;
 }
 
 export interface FeedPage {
@@ -118,3 +170,28 @@ export interface OrderView {
 export type CheckoutInstruction =
   | { attemptId: string; type: 'form'; action: string; fields: Record<string, string> }
   | { attemptId: string; type: 'redirect'; url: string };
+
+export interface Category {
+  slug: string;
+  name: { en: string; ne: string };
+  jsonSchema: Record<string, unknown>;
+  uiSchema?: Record<string, unknown> | null;
+  minVideoSec?: number;
+  maxVideoSec?: number;
+  codAllowed?: boolean;
+  liveCount: number;
+  covers: string[];
+}
+
+export interface Suggestions {
+  recent: string[];
+  queries: string[];
+  listings: { id: string; title: string; pricePaisa: number; cover: string | null }[];
+  shops: { handle: string; displayName: string; avatarUrl: string | null }[];
+  categories: string[];
+}
+
+export interface TrendingTag {
+  tag: string;
+  count: number;
+}

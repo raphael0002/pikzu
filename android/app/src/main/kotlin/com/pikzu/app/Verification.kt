@@ -1,6 +1,5 @@
 package com.pikzu.app
 
-import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -51,7 +50,7 @@ import com.pikzu.core.network.KycStatusResponse
 import com.pikzu.core.network.PikzuApi
 import com.pikzu.core.network.apiCall
 import com.pikzu.core.network.userMessage
-import com.pikzu.feature.sell.DropdownField
+import com.pikzu.core.designsystem.DropdownField
 import kotlinx.coroutines.launch
 import org.koin.compose.viewmodel.koinViewModel
 
@@ -162,7 +161,7 @@ private fun KycForm(viewModel: VerificationViewModel) {
         CropSpec.Whole,
         maxItems = 2,
         onPhoto = { bytes -> if (photos.size < 4) photos = photos + bytes },
-        onError = { Toast.makeText(context, it, Toast.LENGTH_LONG).show() },
+        onError = { com.pikzu.core.designsystem.Toasts.error(it) },
     )
     val ready = name.trim().length >= 3 && idNumber.trim().length >= 4 && photos.isNotEmpty()
     PikzuCard {

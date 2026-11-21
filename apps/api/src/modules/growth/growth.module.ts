@@ -1,3 +1,4 @@
+import { SettingsService } from '../../platform/settings/settings.service.js';
 import {
   Body,
   Controller,
@@ -11,6 +12,7 @@ import {
 } from '@nestjs/common';
 import { ApiTags } from '@nestjs/swagger';
 import { AdsController, AdsService } from './ads.js';
+import { AnnouncementsController, AnnouncementsService } from './announcements.js';
 import { PrismaClient, type PaymentAttempt, type Prisma } from '@pikzu/db';
 import { createZodDto } from 'nestjs-zod';
 import { z } from 'zod';
@@ -56,6 +58,7 @@ export class GrowthService implements OnModuleInit {
   constructor(
     private readonly db: PrismaClient,
     private readonly payments: PaymentService,
+    private readonly settings: SettingsService,
     private readonly sellers: SellerService,
     private readonly ledger: LedgerService,
     private readonly cipher: FieldCipher,
@@ -69,6 +72,7 @@ export class GrowthService implements OnModuleInit {
 
   // ---- Drop Boosts -------------------------------------------------------------
   async buyBoost(user: AuthUser, dto: BoostDto) {
+    await this.settings.assertOn('boosts');
     const seller = await this.sellers.requireSeller(user);
     const listing = await this.db.listing.findFirst({
       where: { id: dto.listingId, sellerId: seller.id, status: 'active' },
@@ -246,7 +250,7 @@ export class GrowthController {
 
 @Module({
   imports: [PaymentsModule, CatalogModule, OrdersModule],
-  controllers: [GrowthController, AdsController],
-  providers: [GrowthService, AdsService],
+  controllers: [GrowthController, AdsController, AnnouncementsController],
+  providers: [GrowthService, AdsService, AnnouncementsService],
 })
 export class GrowthModule {}

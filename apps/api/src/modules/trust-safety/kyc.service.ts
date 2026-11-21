@@ -1,13 +1,16 @@
 import { randomUUID } from 'node:crypto';
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
-import { PrismaClient } from '@pikzu/db';
+import { PrismaClient, type KycStatus, type KycSubmission, type Prisma } from '@pikzu/db';
 import { AuditService } from '../../platform/audit/audit.service.js';
+import { ilike, tally, type PageInput } from '../../platform/http/paging.js';
 import { FieldCipher } from '../../platform/crypto/field-cipher.js';
 import { Outbox } from '../../platform/outbox/outbox.js';
 import { StorageService } from '../../platform/storage/storage.service.js';
 import type { AuthUser } from '../identity/decorators.js';
 
 export const KYC_DECIDED = 'kyc.decided';
+/** Statuses a submission can have (`none` is only a seller state). */
+export const KYC_STATUSES = ['pending', 'verified', 'rejected'] as const satisfies readonly KycStatus[];
 
 const EXTENSIONS: Record<string, string> = {
   'image/jpeg': 'jpg',
@@ -93,16 +96,50 @@ export class KycService {
       : { status: 'none' as const };
   }
 
-  async queue() {
-    const rows = await this.db.kycSubmission.findMany({
-      where: { status: 'pending' },
-      orderBy: { createdAt: 'asc' },
-      take: 100,
-    });
+  /**
+   * Default: pending, oldest first. `status=all` adds reviewed ones. Names and ID numbers are
+   * encrypted, so `q` matches the person's email, account name or shop handle.
+   */
+  async list(q: PageInput<'createdAt'> & { status?: (typeof KYC_STATUSES)[number] | 'all' | undefined }) {
+    const term = q.q?.trim();
+    let base: Prisma.KycSubmissionWhereInput = {};
+    if (term) {
+      const people = await this.db.user.findMany({
+        where: {
+          OR: [
+            { email: ilike(term) },
+            { name: ilike(term) },
+            { seller: { handle: { contains: term.replace(/^@/, '').toLowerCase() } } },
+          ],
+        },
+        select: { id: true },
+        take: 200,
+      });
+      base = { userId: { in: people.map((p) => p.id) } };
+    }
+    const where: Prisma.KycSubmissionWhereInput = {
+      ...base,
+      ...(q.status === 'all' ? {} : { status: q.status ?? 'pending' }),
+    };
+    const [rows, total, groups] = await Promise.all([
+      this.db.kycSubmission.findMany({
+        where,
+        orderBy: [{ createdAt: q.sort ? q.dir : 'asc' }, { id: q.sort ? q.dir : 'asc' }],
+        take: q.limit,
+        skip: q.offset,
+      }),
+      this.db.kycSubmission.count({ where }),
+      this.db.kycSubmission.groupBy({ by: ['status'], where: base, _count: true }),
+    ]);
+    return { total, items: await this.present(rows), counts: tally(groups, 'status', KYC_STATUSES) };
+  }
+
+  private present(rows: KycSubmission[]) {
     return Promise.all(
       rows.map(async (r) => ({
         id: r.id,
         userId: r.userId,
+        status: r.status,
         legalName: this.cipher.decrypt(r.legalNameEnc, 'kyc.legal_name'),
         idType: r.idType,
         idNumber: this.cipher.decrypt(r.idNumberEnc, 'kyc.id_number'),

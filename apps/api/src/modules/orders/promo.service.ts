@@ -10,6 +10,7 @@ import {
   ParseUUIDPipe,
   Patch,
   Post,
+  Query,
   UnprocessableEntityException,
 } from '@nestjs/common';
 import { ApiTags } from '@nestjs/swagger';
@@ -17,6 +18,7 @@ import { allocateProportionally } from '@pikzu/contracts';
 import { Prisma, PrismaClient, type PromoCode } from '@pikzu/db';
 import { createZodDto } from 'nestjs-zod';
 import { z } from 'zod';
+import { pageQuery, paged, sortBy, statusOrAll, type PageInput } from '../../platform/http/paging.js';
 import { evalPromo, normalizeCode, PROMO_MESSAGES } from '../catalog/deals.js';
 import { CurrentUser, Roles, type AuthUser } from '../identity/decorators.js';
 
@@ -46,6 +48,11 @@ const promoSchema = z
   });
 class PromoDto extends createZodDto(promoSchema) {}
 class PromoStateDto extends createZodDto(z.object({ active: z.boolean() })) {}
+const PROMO_STATUSES = ['active', 'inactive', 'expired'] as const;
+type PromoStatus = (typeof PROMO_STATUSES)[number];
+class PromoListQuery extends createZodDto(
+  pageQuery(['createdAt', 'code', 'uses'] as const).extend({ status: statusOrAll(PROMO_STATUSES) }),
+) {}
 
 export interface AppliedPromo {
   id: string;
@@ -155,6 +162,52 @@ export class PromoService {
       orderBy: { createdAt: 'desc' },
       take: 200,
     });
+    return this.withGiven(rows);
+  }
+
+  /**
+   * Platform codes, paged. active = switched on and not past its end; inactive = switched off;
+   * expired = switched on but past its end.
+   */
+  async listPlatform(
+    q: PageInput<'createdAt' | 'code' | 'uses'> & { status?: PromoStatus | 'all' | undefined },
+  ) {
+    const now = new Date();
+    const term = q.q?.trim();
+    const base: Prisma.PromoCodeWhereInput = {
+      sellerId: null,
+      ...(term ? { code: { contains: term.toUpperCase() } } : {}),
+    };
+    const byStatus: Record<PromoStatus | 'all', Prisma.PromoCodeWhereInput> = {
+      all: {},
+      active: { active: true, OR: [{ endsAt: null }, { endsAt: { gt: now } }] },
+      inactive: { active: false },
+      expired: { active: true, endsAt: { lte: now } },
+    };
+    const where: Prisma.PromoCodeWhereInput = { AND: [base, byStatus[q.status ?? 'all']] };
+    const [page, ...badges] = await Promise.all([
+      paged(
+        this.db.promoCode.findMany({
+          where,
+          orderBy: [sortBy(q.sort ?? 'createdAt', q.dir), { id: q.dir }],
+          take: q.limit,
+          skip: q.offset,
+        }),
+        this.db.promoCode.count({ where }),
+      ),
+      ...(['all', ...PROMO_STATUSES] as const).map((k) =>
+        this.db.promoCode.count({ where: { AND: [base, byStatus[k]] } }),
+      ),
+    ]);
+    const [all = 0, active = 0, inactive = 0, expired = 0] = badges as number[];
+    return {
+      total: page.total,
+      items: await this.withGiven(page.items),
+      counts: { all, active, inactive, expired },
+    };
+  }
+
+  private async withGiven(rows: PromoCode[]) {
     const sums = await this.db.promoRedemption.groupBy({
       by: ['promoCodeId'],
       where: { promoCodeId: { in: rows.map((r) => r.id) } },
@@ -238,8 +291,8 @@ export class PromoController {
 
   @Roles('admin')
   @Get('admin/promos')
-  platform() {
-    return this.promos.list(null);
+  platform(@Query() q: PromoListQuery) {
+    return this.promos.listPlatform(q);
   }
 
   @Roles('admin')
